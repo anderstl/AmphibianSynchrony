@@ -15,19 +15,6 @@ nao_long<-nao%>%
   ) %>%
   arrange(date)
 
-#create average summer
-nao_sum<-nao_long%>%
-  filter(MonthNum%in%c(3:9))%>%
-  group_by(year)%>%
-  summarise(avg_nao=mean(NAO,na.rm=T))
-
-#create lagged average summer
-nao_sum <- nao_sum %>%
-  arrange(year) %>%
-  mutate(nao_lag2 = lag(avg_nao, n = 2),
-         nao_lag1 = lag(avg_nao, n = 1))%>%
-  filter(year>=1988)
-
 #create average winter and one year lag in winter
 nao_win<-nao_long%>%
   mutate(breed_year = if_else(MonthNum >= 10, year + 1L, year))%>%
@@ -36,7 +23,8 @@ nao_win<-nao_long%>%
   summarise(winnao_avg=mean(NAO,na.rm=T))%>%
   rename(year=breed_year)%>%
   arrange(year) %>%
-  mutate(winnao_lag=lag(winnao_avg,n = 1))%>%
+  mutate(winnao_lag1=lag(winnao_avg,n = 1),
+         winnao_lag2=lag(winnao_avg,n = 2))%>%
   filter(year>=1988)
 
 #load ENSO data  
@@ -53,19 +41,6 @@ enso_long<-enso%>%
   ) %>%
   arrange(date)
 
-#create average summer
-enso_sum<-enso_long%>%
-  filter(MonthNum%in%c(3:9))%>%
-  group_by(year)%>%
-  summarise(avg_enso=mean(SOI,na.rm=T))
-
-#create lagged average summer
-enso_sum <- enso_sum %>%
-  arrange(year) %>%
-  mutate(enso_lag2 = lag(avg_enso, n = 2),
-         enso_lag1 = lag(avg_enso, n = 1))%>%
-  filter(year>=1988)
-
 #create average winter and one year lag in winter
 enso_win<-enso_long%>%
   mutate(breed_year = if_else(MonthNum >= 10, year + 1L, year))%>%
@@ -74,7 +49,8 @@ enso_win<-enso_long%>%
   summarise(winenso_avg=mean(SOI,na.rm=T))%>%
   rename(year=breed_year)%>%
   arrange(year) %>%
-  mutate(winenso_lag=lag(winenso_avg,n = 1))%>%
+  mutate(winenso_lag1=lag(winenso_avg,n = 1),
+         winenso_lag2=lag(winenso_avg,n = 2))%>%
   filter(year>=1988)
 
 #load palmer drought data
@@ -97,6 +73,7 @@ pdsi <- pdsi %>%
   )
 head(pdsi)
 
+#extract areas that have long-term data
 pdsi_long<-pdsi%>%
   filter(state_div%in%c("2302","3005","3701","3310","0602"))%>%
   select(CODE,state_div,year,JAN,FEB,MAR,APR,MAY,JUN,JUL,AUG,SEP,OCT,NOV,DEC)%>%
@@ -116,8 +93,7 @@ pdsi_avg <- pdsi_avg %>%
          pdsi_lag1 = lag(avg_pdsi, n = 1))%>%
   filter(year>=1988)
 
-climind <- Reduce(function(x, y) merge(x, y, by = "year", all = TRUE), 
-                  list(enso_win,enso_sum,
-                       nao_sum,nao_win))
-saveRDS(climind,"data/climind.rds")
+winclim <- Reduce(function(x, y) merge(x, y, by = "year", all = TRUE), 
+                  list(enso_win,nao_win))
+saveRDS(winclim,"data/winclim.rds")
 saveRDS(pdsi_avg,"data/pdsi_avg.rds")
