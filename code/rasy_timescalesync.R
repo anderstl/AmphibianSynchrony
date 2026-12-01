@@ -191,7 +191,7 @@ breedlist <- lapply(mo_wx, function(x) {
 
 #tmean
 breedtmean<-cleandat(breedlist$tmean,clev=5,times=keep_years)
-plotmag(wt(breedtmin$cdat[1,],times = keep_years))
+plotmag(wt(breedtmean$cdat[1,],times = keep_years))
 
 res1<-coh(dat1=breedtmean$cdat,dat2=rasy_dt$cdat,times=keep_years,
          norm="powall",
@@ -365,7 +365,7 @@ res12<-coh(dat1=fdd2$cdat,dat2=rasy_dt$cdat,times=keep_years,
 
 res12<-bandtest(res12,c(2,4)) 
 res12<-bandtest(res12,c(4,8))
-get_bandp(res) 
+get_bandp(res12) 
 
 #mean winter temp 2 year lag
 tmean_djf2<-cleandat(winterlist$tmean2,clev=5,times=keep_years)
@@ -402,8 +402,9 @@ res14<-bandtest(res14,c(2,4))
 res14<-bandtest(res14,c(4,8)) #significant, phase = -2.55 
 res14p<-get_bandp(res14) 
 -2.55/(2*pi)*8
+plotphase(res14)
 
-ensowinlag1<-cleandat(climlist$winenso_lag1,clev=5,times=keep_years)
+ensowinlagres14pensowinlag1<-cleandat(climlist$winenso_lag1,clev=5,times=keep_years)
 plotmag(wt(ensowinlag1$cdat[1,],times = keep_years)) 
 
 res15<-coh(dat1=ensowinlag1$cdat,dat2=rasy_dt$cdat,times=keep_years,
@@ -455,22 +456,30 @@ res17p<-get_bandp(res17)
 
 #combine results into table
 tab2<-bind_rows(res1p,res2p,res5p,res6p,res7p,res14p,res17p)
-tab2$Timescale<-rep(c("Short","Long"),7)
+tab2$Timescale<-rep(c("Short (2-4 yr)","Long (4-8 yr)"),7)
 tab2$Period<-c(rep("Breeding",4),rep("Winter",10))
 tab2$Variable<-c(rep("Tmean",2),rep("Prcp",2),rep("FT Cycles",2),rep("FDD",2),rep("Tmean",2),rep("ENSO",2),rep("PDSI",2))
 tab2<-tab2%>%
   select(Variable,Period,Timescale,p_val,mn_phs)%>%
-  mutate(round(across(p_val:mn_phs),digits=3))
+  mutate(pi_rad=abs(mn_phs/pi))%>%
+  mutate(round(across(p_val:pi_rad),digits=3))
+         
 tab2
+write.csv(tab2,'results/tab2.csv',row.names=F)
 
 #plot coherences- should look at dashed line in comparison to black lines
-par(mfrow=c(2,4))
-plotmag(res1)
-plotmag(res2)
-plotmag(res5)
-plotmag(res6)
-plotmag(res7)
-plotmag(res14)
-plotmag(res17)
+source('code/coherence_plot.R')
+tmean.coh<-plotmag_gg(res1)+labs(x="") #breed tmean
+pcp.coh<-plotmag_gg(res2)+labs(x="",y="") #breed precip
+ftcycle.coh<-plotmag_gg(res5)+labs(x="") #ft cycles
+fdd.coh<-plotmag_gg(res6)+labs(x="",y="") #fdd
+tmeanwin.coh<-plotmag_gg(res7)+labs(x="") #winter mean
+enso.coh<-plotmag_gg(res14)+labs(y="") #enso
+pdsi.coh<-plotmag_gg(res17) #drought
 
-
+library(cowplot)
+png('results/figs2.png',res=600,height=9,width=7,units="in")
+plot_grid(tmean.coh,pcp.coh,ftcycle.coh,
+          fdd.coh,tmeanwin.coh,enso.coh,pdsi.coh,
+          ncol=2,labels=LETTERS[1:7])
+dev.off()

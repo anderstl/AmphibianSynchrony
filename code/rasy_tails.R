@@ -87,8 +87,6 @@ rasy_mat<-rasy_comp%>%
 #standardize data sets using Box-Cox transformation
 rasy_dt<-cleandat(as.matrix(rasy_mat),clev=5,times=keep_years)
 
-#seems like I must need spatiotemporal variable for driver? single weather time series wouldn't work? must be positively correlated?
-
 ## -----------------------------------------------------------------------
 ## PART 3. Pairwise tail-dependent synchrony matrices across all ponds
 ## -----------------------------------------------------------------------
@@ -250,10 +248,29 @@ rownames(rasy_dt$cdat) <- keep_sites
 colnames(rasy_dt$cdat) <- keep_years       # your vector of years, 2010-2026 or the 17 you use
 
 #load climate predictors
-climind<-readRDS("data/climind.rds")
+breed_wx<-readRDS('data/breedingwx_gridmet.rds')
+mo_wx<-breed_wx%>%
+  filter(year%in%keep_years & site=="mo")
+
+breedlist <- lapply(mo_wx, function(x) {
+  matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE,
+         dimnames = list(keep_sites, keep_years))
+})
+
+winter_wx<-readRDS('data/winterwx_gridmet.rds')
+mowinter_wx<-winter_wx%>%
+  filter(breed_year%in%keep_years & site=="mo")
+
+winterlist <- lapply(mowinter_wx, function(x) {
+  matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE,
+         dimnames = list(keep_sites, keep_years))
+})
+
 pdsi_avg<-readRDS("data/pdsi_avg.rds")
 pdsi<-pdsi_avg%>%
   filter(state_div=="2302" & year%in%keep_years)
+
+climind<-readRDS("data/climind.rds")
 enso<-climind%>%
   filter(year%in%keep_years)
 drv <- matrix(rep(pdsi$pdsi_lag2, each = nrow(rasy_dt$cdat)), nrow = nrow(rasy_dt$cdat),
@@ -265,10 +282,7 @@ pond_driver_taildep <- map_dfr(pond_ids, function(p) {
 })
 
 # Per-pond summary of synchrony tail dependence: the mean tail dependence between
-# each pond and ALL other ponds. Walter et al. (2022) averaged only over pairs
-# within 25 km because kelp synchrony decays with distance and they had hundreds
-# of segments. Here there is no distance window: the ponds are close together and
-# synchrony shows no distance decay, so a local window would add nothing. We still
+# each pond and ALL other ponds. We 
 # need one value per pond, since the regression below is pond-level (one row per
 # pond, matched to that pond's driver tail dependence).
 
