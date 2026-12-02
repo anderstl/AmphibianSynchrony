@@ -215,56 +215,71 @@ ggsave("results/fig5_taildep.png", fig5, width = 5, height = 9, dpi = 600, bg = 
 
 
 #other tests, not shown since significance was not apparent
-library(ncf)
-test1<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),M_upper)
-test2<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),M_lower)
-test3<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),emp_spearman)
-par(mfrow=c(1,3))
-plot(test1)
-plot(test2)
-plot(test3)
-#no patterns present
+# library(ncf)
+# test1<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),M_upper)
+# test2<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),M_lower)
+# test3<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),emp_spearman)
+# par(mfrow=c(1,3))
+# plot(test1)
+# plot(test2)
+# plot(test3)
+# #no patterns present
+# 
+# #png('tail_assoc_distance_with diag.png',res=500,width=5,height=5,units="in")
+# diag(M_lower)<-0.5;diag(M_upper)<-0.5 #diag was skewing the tail up
+# 
+# ggplot()+
+#   geom_point(aes(x=distmat17yr,y=rasy.spear$adj,color="Spearman"))+
+#   geom_point(aes(x=distmat17yr,y=M_lower,color="Lower",))+
+#   geom_point(aes(x=distmat17yr,y=M_upper,color="Upper"))+
+#   geom_smooth(aes(x=distmat17yr,y=rasy.spear$adj,color="Spearman"),se=F)+
+#   geom_smooth(aes(x=distmat17yr,y=M_lower,color="Lower",),se=F)+
+#   geom_smooth(aes(x=distmat17yr,y=M_upper,color="Upper"),se=F)+
+#   labs(x="Distance (km)",y="Partial Spearman Correlation")+
+#   theme_classic()+
+#   scale_x_continuous(breaks=seq(0,3.5,0.5))+
+#   scale_color_manual(name="Tail",values=c("Upper"="red","Lower"="blue","Spearman"="green"))+
+#   theme(axis.text=element_text(size=14),axis.title=element_text(size=17),legend.position = c(0.8,0.9))
+# dev.off()
 
-#png('tail_assoc_distance_with diag.png',res=500,width=5,height=5,units="in")
-diag(M_lower)<-0.5;diag(M_upper)<-0.5 #diag was skewing the tail up
 
-ggplot()+
-  geom_point(aes(x=distmat17yr,y=rasy.spear$adj,color="Spearman"))+
-  geom_point(aes(x=distmat17yr,y=M_lower,color="Lower",))+
-  geom_point(aes(x=distmat17yr,y=M_upper,color="Upper"))+
-  geom_smooth(aes(x=distmat17yr,y=rasy.spear$adj,color="Spearman"),se=F)+
-  geom_smooth(aes(x=distmat17yr,y=M_lower,color="Lower",),se=F)+
-  geom_smooth(aes(x=distmat17yr,y=M_upper,color="Upper"),se=F)+
-  labs(x="Distance (km)",y="Partial Spearman Correlation")+
-  theme_classic()+
-  scale_x_continuous(breaks=seq(0,3.5,0.5))+
-  scale_color_manual(name="Tail",values=c("Upper"="red","Lower"="blue","Spearman"="green"))+
-  theme(axis.text=element_text(size=14),axis.title=element_text(size=17),legend.position = c(0.8,0.9))
-dev.off()
+## =============================================================================
+## Driver-response tail dependence for several drivers at once.
+## =============================================================================
+library(dplyr); library(purrr); library(tibble); library(nlme)
 
-#Test tail dependence in the pond-driver relationship, and its spatial
-## regression against tail dependence in synchrony
-rownames(rasy_dt$cdat) <- keep_sites
-colnames(rasy_dt$cdat) <- keep_years       # your vector of years, 2010-2026 or the 17 you use
+## ---- 1. Pond-level response: mean synchrony tail dependence per pond ----
+M_td_nodiag <- M_taildep
+diag(M_td_nodiag) <- NA
+sync_df <- tibble(pond = pond_ids, sync_tail_dep = rowMeans(M_td_nodiag, na.rm = TRUE))
+
+coords <- data.frame(pond = rasy_comp$pondname, Longitude = rasy_comp$Longitude,
+                     Latitude = rasy_comp$Latitude)
+sync_df <- sync_df %>%
+  left_join(coords, by = "pond") %>%
+  mutate(x_km = (Longitude - min(Longitude)) * 111 * cos(mean(Latitude) * pi / 180),
+         y_km = (Latitude - min(Latitude)) * 111)
+## Ponds with identical coordinates break corExp (zero distance); jitter ~5 m
+set.seed(1)
+sync_df <- sync_df %>%
+  mutate(x_km = x_km + runif(n(), -0.005, 0.005), y_km = y_km + runif(n(), -0.005, 0.005))
+
+## ---- 2. The drivers: one named list of site x year matrices ----
+## All of these are region-wide: one value per year, identical for every pond.
+## Give each driver as a year vector; expand_driver() repeats it for every pond.
+expand_driver <- function(v) {
+  matrix(rep(v, each = nrow(rasy_dt$cdat)), nrow = nrow(rasy_dt$cdat),
+         dimnames = list(rownames(rasy_dt$cdat), colnames(rasy_dt$cdat)))
+}
 
 #load climate predictors
 breed_wx<-readRDS('data/breedingwx_gridmet.rds')
 mo_wx<-breed_wx%>%
   filter(year%in%keep_years & site=="mo")
 
-breedlist <- lapply(mo_wx, function(x) {
-  matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE,
-         dimnames = list(keep_sites, keep_years))
-})
-
 winter_wx<-readRDS('data/winterwx_gridmet.rds')
 mowinter_wx<-winter_wx%>%
   filter(breed_year%in%keep_years & site=="mo")
-
-winterlist <- lapply(mowinter_wx, function(x) {
-  matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE,
-         dimnames = list(keep_sites, keep_years))
-})
 
 pdsi_avg<-readRDS("data/pdsi_avg.rds")
 pdsi<-pdsi_avg%>%
@@ -273,47 +288,148 @@ pdsi<-pdsi_avg%>%
 climind<-readRDS("data/climind.rds")
 enso<-climind%>%
   filter(year%in%keep_years)
-drv <- matrix(rep(pdsi$pdsi_lag2, each = nrow(rasy_dt$cdat)), nrow = nrow(rasy_dt$cdat),
-              dimnames = list(rownames(rasy_dt$cdat), colnames(rasy_dt$cdat)))
 
-pond_driver_taildep <- map_dfr(pond_ids, function(p) {
-  td <- tail_dependence(rasy_dt$cdat[p, ], drv[p, ])
-  tibble(pond = p, driver_tail_dep = unname(td["tail_dep"]))
-})
-
-# Per-pond summary of synchrony tail dependence: the mean tail dependence between
-# each pond and ALL other ponds. We 
-# need one value per pond, since the regression below is pond-level (one row per
-# pond, matched to that pond's driver tail dependence).
-
-M_td_nodiag <- M_taildep
-diag(M_td_nodiag) <- NA   # drop each pond's pairing with itself
-pond_sync_taildep <- tibble(pond = pond_ids,
-                            sync_tail_dep = rowMeans(M_td_nodiag, na.rm = TRUE))
-coords<-data.frame(pond=rasy_comp$pondname,Longitude=rasy_comp$Longitude,Latitude=rasy_comp$Latitude)
-reg_df <- pond_sync_taildep %>%
-  left_join(pond_driver_taildep, by = "pond") %>%
-  left_join(coords, by = "pond") %>%
-  filter(is.finite(sync_tail_dep), is.finite(driver_tail_dep)) %>%
-  # coordinates in km (approximate), so the spatial range parameter is on a
-  # sensible scale; in raw degrees gls() failed to converge on the simulated data
-  mutate(x_km = (Longitude - min(Longitude)) * 111 * cos(mean(Latitude) * pi / 180),
-         y_km = (Latitude - min(Latitude)) * 111)
-
-# GLS with spatially correlated (exponential) errors, as in Walter et al. (2022)
-library(nlme)
-gls_fit <- gls(
-  sync_tail_dep ~ driver_tail_dep,
-  data = reg_df,
-  correlation = corExp(form = ~ x_km + y_km, nugget = TRUE)
+## >>> Add drivers to list- all are single time series that get repeated per pond <<<
+drivers <- list(
+  breed_tmean  = expand_driver(mo_wx$tmean),
+  breed_pcp  = expand_driver(mo_wx$rain_total),
+  win_tmean  = expand_driver(mowinter_wx$tmean_djf),
+  win_ftcycles = expand_driver(mowinter_wx$ft_cycles),
+  win_fdd = expand_driver(mowinter_wx$fdd),
+  pdsi        = expand_driver(pdsi$pdsi_lag2),
+  enso        = expand_driver(enso$winenso_avg)
 )
-summary(gls_fit)
 
-plot_reg <- ggplot(reg_df, aes(driver_tail_dep, sync_tail_dep)) +
-  geom_point() +
-  geom_smooth(method = "lm", se = TRUE, color = "darkgreen") +
-  labs(x = "Tail dependence: abundance vs. driver",
-       y = "Tail dependence: spatial synchrony (mean over all other ponds)",
-       title = "Does driver-response tail dependence predict synchrony tail dependence?") +
-  theme_minimal()
-plot_reg
+## The matrices must line up with the count data (same ponds, same years, same order)
+for (nm in names(drivers)) {
+  stopifnot(identical(dim(drivers[[nm]]), dim(rasy_dt$cdat)))
+  if (!is.null(rownames(drivers[[nm]])) && !identical(rownames(drivers[[nm]]), rownames(rasy_dt$cdat)))
+    warning(nm, ": row names differ from rasy_dt$cdat; check pond order")
+}
+
+## ---- 3. One driver -> one row of results ----
+test_driver <- function(drv_name, drv) {
+  # pond-by-pond tail dependence between abundance and the driver
+  pond_td <- map_dfr(pond_ids, function(p) {
+    td <- tail_dependence(rasy_dt$cdat[p, ], drv[p, ])
+    tibble(pond = p, driver_tail_dep = unname(td["tail_dep"]))
+  })
+  d <- sync_df %>% left_join(pond_td, by = "pond") %>%
+    filter(is.finite(sync_tail_dep), is.finite(driver_tail_dep))
+  
+  # spatial GLS (as in Walter et al. 2022); fall back to lm if it fails to converge
+  fit <- tryCatch(gls(sync_tail_dep ~ driver_tail_dep, data = d,
+                      correlation = corExp(form = ~ x_km + y_km, nugget = TRUE)),
+                  error = function(e) NULL)
+  if (!is.null(fit)) {
+    co <- summary(fit)$tTable["driver_tail_dep", ]; model <- "gls"
+  } else {
+    co <- summary(lm(sync_tail_dep ~ driver_tail_dep, data = d))$coefficients["driver_tail_dep", ]
+    model <- "lm (gls failed)"
+  }
+  tibble(driver = drv_name, n_ponds = nrow(d), model = model,
+         mean_driver_td = mean(d$driver_tail_dep),
+         estimate = co[[1]], se = co[[2]], t = co[[3]], p = co[[4]])
+}
+
+## ---- 4. Run all drivers, add multiple-testing adjustment, print table ----
+gls_results <- imap_dfr(drivers, ~ test_driver(.y, .x)) %>%
+  mutate(p_fdr = p.adjust(p, "fdr")) %>%
+  arrange(p)
+print(as.data.frame(gls_results), digits = 3)
+write.csv(results, "results/tab2_gls.csv", row.names = FALSE)
+
+## ---- 5. Plot one driver (only when something looks interesting) ----
+plot_driver <- function(drv_name) {
+  drv <- drivers[[drv_name]]
+  d <- sync_df %>%
+    left_join(map_dfr(pond_ids, function(p) {
+      td <- tail_dependence(rasy_dt$cdat[p, ], drv[p, ])
+      tibble(pond = p, driver_tail_dep = unname(td["tail_dep"]))
+    }), by = "pond") %>%
+    filter(is.finite(sync_tail_dep), is.finite(driver_tail_dep))
+  r <- results[results$driver == drv_name, ]
+  ggplot(d, aes(driver_tail_dep, sync_tail_dep)) +
+    geom_point() +
+    geom_smooth(method = "lm", se = TRUE, color = "darkgreen") +
+    labs(x = paste0("Tail dependence: abundance vs. ", drv_name),
+         y = "Tail dependence: spatial synchrony \n(mean over all other ponds)",
+         #title = "Does driver-response tail dependence predict synchrony tail dependence?",
+         subtitle = sprintf("GLS slope = %.3f, p = %.3f (FDR p = %.3f)", r$estimate, r$p, r$p_holm)) +
+    theme_minimal()
+}
+plot_driver("breed_pcp")
+
+
+#Test tail dependence in a SINGLE pond-driver relationship, and its spatial
+## regression against tail dependence in synchrony
+# rownames(rasy_dt$cdat) <- keep_sites
+# colnames(rasy_dt$cdat) <- keep_years       # your vector of years, 2010-2026 or the 17 you use
+# 
+# 
+# drv <- matrix(rep(enso$winenso_avg, each = nrow(rasy_dt$cdat)), nrow = nrow(rasy_dt$cdat),
+#               dimnames = list(rownames(rasy_dt$cdat), colnames(rasy_dt$cdat)))
+# 
+# pond_driver_taildep <- map_dfr(pond_ids, function(p) {
+#   td <- tail_dependence(rasy_dt$cdat[p, ], drv[p, ])
+#   tibble(pond = p, driver_tail_dep = unname(td["tail_dep"]))
+# })
+# 
+# # Per-pond summary of synchrony tail dependence: the mean tail dependence between
+# # each pond and ALL other ponds. We 
+# # need one value per pond, since the regression below is pond-level (one row per
+# # pond, matched to that pond's driver tail dependence).
+# 
+# M_td_nodiag <- M_taildep
+# diag(M_td_nodiag) <- NA   # drop each pond's pairing with itself
+# pond_sync_taildep <- tibble(pond = pond_ids,
+#                             sync_tail_dep = rowMeans(M_td_nodiag, na.rm = TRUE))
+# coords<-data.frame(pond=rasy_comp$pondname,Longitude=rasy_comp$Longitude,Latitude=rasy_comp$Latitude)
+# reg_df <- pond_sync_taildep %>%
+#   left_join(pond_driver_taildep, by = "pond") %>%
+#   left_join(coords, by = "pond") %>%
+#   filter(is.finite(sync_tail_dep), is.finite(driver_tail_dep)) %>%
+#   # coordinates in km (approximate), so the spatial range parameter is on a
+#   # sensible scale; in raw degrees gls() failed to converge on the simulated data
+#   mutate(x_km = (Longitude - min(Longitude)) * 111 * cos(mean(Latitude) * pi / 180),
+#          y_km = (Latitude - min(Latitude)) * 111)
+# 
+# # GLS with spatially correlated (exponential) errors, as in Walter et al. (2022)
+# library(nlme)
+# gls_fit <- gls(
+#   sync_tail_dep ~ driver_tail_dep,
+#   data = reg_df,
+#   correlation = corExp(form = ~ x_km + y_km, nugget = TRUE)
+# )
+# summary(gls_fit)
+# 
+# plot_reg <- ggplot(reg_df, aes(driver_tail_dep, sync_tail_dep)) +
+#   geom_point() +
+#   geom_smooth(method = "lm", se = TRUE, color = "darkgreen") +
+#   labs(x = "Tail dependence: abundance vs. driver",
+#        y = "Tail dependence: spatial synchrony (mean over all other ponds)",
+#        title = "Does driver-response tail dependence predict synchrony tail dependence?") +
+#   theme_minimal()
+# plot_reg
+
+## =============================================================================
+## 6. REGIONAL TEST: tail dependence between each driver and the regional total
+## One test per driver (no pond-level pseudo-replication). p-value by permuting
+## the driver's years (detrended series, so years are ~exchangeable).
+## =============================================================================
+regional <- colSums(rasy_dt$cdat, na.rm = FALSE)   # sum of detrended series; use colMeans if ponds have missing years
+if (anyNA(rasy_dt$cdat)) warning("Missing pond-years: regional sum is biased in those years; consider colMeans")
+
+n_perm <- 9999
+regional_test <- function(drv_name, drv) {
+  v    <- drv[1, ]                                  # one value per year
+  obs  <- unname(tail_dependence(regional, v)["tail_dep"])
+  set.seed(42)
+  perm <- replicate(n_perm, unname(tail_dependence(regional, sample(v))["tail_dep"]))
+  tibble(driver = drv_name, regional_tail_dep = obs,
+         p_perm = (1 + sum(abs(perm) >= abs(obs), na.rm = TRUE)) / (1 + sum(is.finite(perm))))
+}
+regional_results <- imap_dfr(drivers, ~ regional_test(.y, .x)) %>%
+  mutate(p_holm = p.adjust(p_perm, "holm"), p_fdr = p.adjust(p_perm, "fdr")) %>%
+  arrange(p_perm)
+print(as.data.frame(regional_results), digits = 3)

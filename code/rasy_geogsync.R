@@ -77,6 +77,7 @@ rasy.syn<-Sncf(x=rasy_filtered$Longitude,
 
 #find degree of synchrony across study area
 summary(rasy.syn)$Regional.sync #0.12
+mSynch(as.matrix(rasymat_dt),na.rm=T)
 
 #png("rasy_sncf.png",res=500,height=5,width=5,units="in")
 par(mar=c(4,5,2,1))
