@@ -89,7 +89,8 @@ rasy_comp <- sel %>%
   mutate(row_mean = round(rowMeans(select(., `2006`:`2026`), na.rm = TRUE),0),
          across(`2006`:`2026`, ~ coalesce(., row_mean)))%>%
   mutate(pondname=row.names(sel))%>%
-  left_join(rasy%>%select(pondname,Latitude,Longitude,Hydroperiod),by="pondname")
+  left_join(rasy%>%select(pondname,Latitude,Longitude,Hydroperiod),by="pondname")%>%
+  select(!row_mean)
 
 rasy_compmat<-rasy_comp%>%
   select(`2006`:`2026`)%>%
@@ -135,10 +136,10 @@ dev.off()
 #convert to matrix
 rasy_ephmat <- rasy_comp %>%
   filter(Hydroperiod=="ephem")%>%
-  select(-c(pondname,Hydroperiod))
+  select(-c(pondname,Latitude,Longitude,Hydroperiod))
 rasy_permmat <- rasy_comp %>%
   filter(Hydroperiod=="perm")%>%
-  select(-c(pondname,Hydroperiod))
+  select(-c(pondname,Latitude,Longitude,Hydroperiod))
 #standardize data sets using Box-Cox transformation
 rasy_ephdt<-cleandat(as.matrix(rasy_ephmat),clev=5,times=keep_years)
 rasy_permdt<-cleandat(as.matrix(rasy_permmat),clev=5,times=keep_years)
@@ -151,7 +152,7 @@ mo_ephwpmf<-plotwmf_gg(rasy.ephwpmf,sigthresh = 0.99)+
 mo_ephwpmf
 rasy.permwpmf<-wpmf(rasy_permdt$cdat,times=keep_years,sigmethod = "quick")
 mo_permwpmf<-plotwmf_gg(rasy.permwpmf,sigthresh = 0.99)+
-  labs(x="",subtitle = "Ephemeral")+
+  labs(x="",subtitle = "Permanent")+
   scale_x_continuous(breaks=seq(2006,2026,2),labels=c(2006,"",2010,"",2014,"",2018,"",2022,"",2026))+
   theme(axis.text=element_text(size=12),axis.title=element_text(size=14))
 mo_permwpmf
@@ -169,7 +170,10 @@ mo_permwmf<-plotwmf_gg(rasy.permwmf)+
   theme(axis.text=element_text(size=12),axis.title=element_text(size=14))
 mo_permwmf
 
-cowplot::plot_grid(mo_ephwpmf,mo_ephwmf,mo_permwpmf,mo_permwmf)
+png('results/figS5_hydro.png',res=600,units="in",height=7,width=9)
+cowplot::plot_grid(mo_ephwpmf,mo_permwpmf,mo_ephwmf,mo_permwmf,labels=LETTERS[1:4])
+dev.off()
+
 
 
 # Coherence Testing -------------------------------------------------------
@@ -453,6 +457,27 @@ res17<-coh(dat1=mopdsi_lag2$cdat,dat2=rasy_dt$cdat,times=keep_years,
 res17<-bandtest(res17,c(2,4)) #significant for 2-3,in phase
 res17<-bandtest(res17,c(4,8))
 res17p<-get_bandp(res17)
+
+#test whether drought predicted counts for hydroperiod categegories
+res17a<-coh(dat1=mopdsi_lag2$cdat[1:nrow(rasy_ephdt$cdat),],dat2=rasy_ephdt$cdat,times=keep_years,
+           norm="powall",
+           sigmethod="fast",
+           nrand=10000,
+           f0=1)
+
+res17a<-bandtest(res17a,c(2,4)) #significant for 2-3,in phase
+res17a<-bandtest(res17a,c(4,8))
+get_bandp(res17a)
+
+res17b<-coh(dat1=mopdsi_lag2$cdat[1:nrow(rasy_permdt$cdat),],dat2=rasy_permdt$cdat,times=keep_years,
+            norm="powall",
+            sigmethod="fast",
+            nrand=10000,
+            f0=1)
+
+res17b<-bandtest(res17b,c(2,4)) #significant for 2-3,in phase
+res17b<-bandtest(res17b,c(4,8))
+get_bandp(res17b)
 
 #combine results into table
 tab2<-bind_rows(res1p,res2p,res5p,res6p,res7p,res14p,res17p)

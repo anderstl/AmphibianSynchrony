@@ -335,9 +335,10 @@ test_driver <- function(drv_name, drv) {
 ## ---- 4. Run all drivers, add multiple-testing adjustment, print table ----
 gls_results <- imap_dfr(drivers, ~ test_driver(.y, .x)) %>%
   mutate(p_fdr = p.adjust(p, "fdr")) %>%
-  arrange(p)
-print(as.data.frame(gls_results), digits = 3)
-write.csv(results, "results/tab2_gls.csv", row.names = FALSE)
+  arrange(p)%>%
+  mutate(round(across(mean_driver_td:p_fdr),digits=3))
+print(as.data.frame(gls_results))
+write.csv(gls_results, "results/tab2_gls.csv", row.names = FALSE)
 
 ## ---- 5. Plot one driver (only when something looks interesting) ----
 plot_driver <- function(drv_name) {
@@ -355,11 +356,12 @@ plot_driver <- function(drv_name) {
     labs(x = paste0("Tail dependence: abundance vs. ", drv_name),
          y = "Tail dependence: spatial synchrony \n(mean over all other ponds)",
          #title = "Does driver-response tail dependence predict synchrony tail dependence?",
-         subtitle = sprintf("GLS slope = %.3f, p = %.3f (FDR p = %.3f)", r$estimate, r$p, r$p_holm)) +
+         subtitle = sprintf("GLS slope = %.3f, p = %.3f (FDR p = %.3f)", r$estimate, r$p, r$p_fdr)) +
     theme_minimal()
 }
-plot_driver("breed_pcp")
-
+png('results/taildep_driver.png',res=600,height=5,width=5,units="in")
+plot_driver("breed_pcp")+theme_classic()
+dev.off()
 
 #Test tail dependence in a SINGLE pond-driver relationship, and its spatial
 ## regression against tail dependence in synchrony

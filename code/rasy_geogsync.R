@@ -297,13 +297,19 @@ sweast<-dist(as.numeric(dbca_topo17yr$sw_eastness_r300))
 tpi<-dist(as.numeric(dbca_topo17yr$tpi_r300))
 elevsd<-dist(as.numeric(dbca_topo17yr$elev_sd_r300))
 
-#set up hydro and area distance matrices
+#set up hydro distance matrices
 rasy_17yr<-merge(rasy_17yr,rasy[,c("pondname","Hydroperiod","Area")],by="pondname")
-hydrodist<-dist(as.numeric(as.factor(rasy_17yr$Hydroperiod))-1)
+
+eph <- as.numeric(rasy_17yr$Hydroperiod == "ephem")   # 1 = ephemeral, 0 = permanent
+n_eph  <- as.dist(outer(eph, eph, "+"))   # 0, 1, 2 ephemeral ponds in the pair
+same_h <- as.dist(outer(eph, eph, "=="))  # 1 = same hydroperiod, 0 = mixed
+
+#set up pond area distance matrix
 areadist<-dist(as.numeric(rasy_17yr$Area))
 
+#set up euclidean distance matrix
 distmat17yr<-gcdist(rasy_17yr$Longitude,rasy_17yr$Latitude)
-geog.dist<-distmat17yr[lower.tri(distmat17yr)]
+#geog.dist<-distmat17yr[lower.tri(distmat17yr)]
 
 #run models with distance
 #predictors- aspect, elevation?, area, hydroperiod, distance, density dependence in egg stage, density dependence in terrestrial environment
@@ -311,41 +317,54 @@ library(ecodist)
 
 #cross wavelet geography test
 #make synchrony matrices
-cor17yr_xwt4_6<-synmat(rasy_17yr_dt,times = 2010:2026,method = "ReXWT",tsrange=c(4,10))
+cor17yr_xwt4_8<-synmat(rasy_17yr_dt,times = 2010:2026,method = "ReXWT",tsrange=c(4,8))
 cor17yr_xwt2_4<-synmat(rasy_17yr_dt,times = 2010:2026,method = "ReXWT",tsrange=c(2,4))
 cor17yr_pear<-synmat(rasy_17yr_dt,times = 2010:2026,method = "pearson")
 
 vars <- list(tpi=tpi, elevsd=elevsd, swnorth=swnorth, sweast=sweast, slopeavg=slopeavg,
              dd1_dist=dd1_dist, dd2_dist=dd2_dist, meanabun_dist=meanabun_dist,
-             area_dist=areadist, hydro_dist=hydrodist)
+             area_dist=areadist, samehydro_dist=same_h,n_eph=n_eph)
 
-y4_6 <- as.dist(cor17yr_xwt4_6)
+y4_8 <- as.dist(cor17yr_xwt4_8)
 y2_4 <- as.dist(cor17yr_xwt2_4)
+geog <- as.dist(distmat17yr)
 #ycor <- as.dist(cor17yr_pear)
 
 #mrmrescor <- list()
-mrmres4_6 <- list()
+mrmres4_8 <- list()
 mrmres2_4 <- list()
 
 for (nm in names(vars)) {
-  dat <- list(y4_6 = y4_6, y2_4 = y2_4, x = as.dist(vars[[nm]]))
+  dat <- list(y4_8 = y4_8, y2_4 = y2_4, x = as.dist(vars[[nm]]),geog_dist=geog)
   names(dat)[3] <- nm
   
-  f4_6 <- as.formula(paste("y4_6 ~", nm))
-  f2_4 <- as.formula(paste("y2_4 ~", nm))
-  fcor <- as.formula(paste("ycor ~", nm))
+  f4_8 <- as.formula(paste("y4_8 ~", nm,"+geog_dist"))
+  f2_4 <- as.formula(paste("y2_4 ~", nm,"+geog_dist"))
+  #fcor <- as.formula(paste("ycor ~", nm,"+geog_dist"))
   
-  mrmres4_6[[nm]] <- MRM(f4_6, data = dat,nperm = 10000)$coef
-  mrmres2_4[[nm]] <- MRM(f2_4, data = dat,nperm = 10000)$coef
-  #mrmrescor[[nm]] <- MRM(fcor, data = dat,nperm = 10000)$coef
+  r4_8 <- MRM(f4_8, data = dat, nperm = 10000)$coef
+  r2_4 <- MRM(f2_4, data = dat, nperm = 10000)$coef
+  #rcor <- MRM(fcor, data = dat, nperm = 10000)$coef
+  
+  # label rows with the model name: "tpi:Int", "tpi:tpi", "tpi:geog_dist"
+  rownames(r4_8) <- paste(nm, rownames(r4_8), sep = ":")
+  rownames(r2_4) <- paste(nm, rownames(r2_4), sep = ":")
+  #rownames(rcor) <- paste(nm, rownames(rcor), sep = ":")
+  
+  mrmres4_8[[nm]] <- r4_8
+  mrmres2_4[[nm]] <- r2_4
+  #mrmrescor[[nm]] <- rcor
+  
 }
 
-mrmrestab4_6<-apply(do.call(rbind,mrmres4_6),2,function(x){round(x,3)})
-mrmrestab2_4<-apply(do.call(rbind,mrmres2_4),2,function(x){round(x,3)})
-#mrmrestabcor<-apply(do.call(rbind,mrmrescor),2,function(x){round(x,3)})
+mrmrestab4_8 <- round(do.call(rbind, mrmres4_8), 3)
+mrmrestab2_4 <- round(do.call(rbind, mrmres2_4), 3)
+#mrmrestabcor <- round(do.call(rbind, mrmrescor), 3)
 
-tabs1<-cbind(mrmrestab2_4,mrmrestab4_6)
-write.csv(tabs1,'results/mrm_results.csv',row.names = F)
+tabs1 <- cbind(mrmrestab2_4, mrmrestab4_8)
+
+tabs1<-cbind(mrmrestab2_4,mrmrestab4_8)
+write.csv(tabs1,'results/mrm_results.csv')
 
 # Test Modularity and Clustering ------------------------------------------
 source('code/geogsync_helperfunctions.R') #SlustSignif, mod.in.out, spline_fit
