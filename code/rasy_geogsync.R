@@ -209,7 +209,7 @@ plotmag(mo_wpmf17,sigthresh=0.99)
 # Matrix Regression to Examine Geography ----------------------------------
 
 #create density dependence matrix
-# Function to calculate DD slope for a single site time series
+# Function to calculate DD slope (direct, t-1) for a single site time series
 dd_slope <- function(x) {
   xt  <- x[-length(x)]
   xt1 <- x[-1]
@@ -242,9 +242,7 @@ dd_slope_lag2 <- function(x) {
 # Master function: takes a matrix (sites x years), can be of multiple species (sites) stored in a list
 # and returns a pairwise Euclidean distance matrix 
 
-calc_dd_dissim <- function(d_list, lag = 1) {
-  n <- nrow(d_list[[1]])
-  
+calc_dd_dissim <- function(d_list, lag = 1, scale_by_meanSD = TRUE) {
   site.means <- lapply(d_list, function(mat) rowMeans(log1p(mat), na.rm = TRUE))
   
   if (lag == 1) {
@@ -256,29 +254,29 @@ calc_dd_dissim <- function(d_list, lag = 1) {
       beta1 = lapply(betas, function(b) b["beta1", ]),
       beta2 = lapply(betas, function(b) b["beta2", ])
     )
+  } else {
+    stop("lag must be 1 or 2")
   }
   
-  # simple 1-D pairwise distance helper (|xi - xj|), scaled by pooled SD
-  dist1d <- function(x_list) {
-    sdX <- mean(sapply(x_list, sd, na.rm = TRUE))
-    lapply(x_list, function(x) {
-      xs <- x / sdX
-      as.matrix(dist(xs))
-    })
+  # pairwise |xi - xj| matrices, one per data set;
+  # optionally divided by the mean of the per-data-set SDs
+  dist1d <- function(x_list, scale = TRUE) {
+    sdX <- if (scale) mean(sapply(x_list, sd, na.rm = TRUE)) else 1
+    lapply(x_list, function(x) as.matrix(dist(x / sdX)))
   }
   
   list(
-    mean_dist = dist1d(site.means), #matrix of mean site abundance (log scale)
-    beta_dist = lapply(beta_list, dist1d) #matrices of mean site abundance (log scale)
+    mean_dist = dist1d(site.means, scale = scale_by_meanSD),
+    beta_dist = lapply(beta_list, dist1d, scale = scale_by_meanSD)
   )
 }
 
-rasy_dd<-calc_dd_dissim(list(RASY=rasy_17yr_mat),lag=2)
+rasy_dd<-calc_dd_dissim(list(RASY=rasy_17yr_mat),lag=2,scale_by_meanSD = F)
 
 #turn mean abundance and lag1 and lag 2 Pollard estimates into dissimilarity matrices
-meanabun_dist<-dist(rasy_dd$mean_dist$RASY)
-dd1_dist<-dist(rasy_dd$beta_dist$beta1$RASY)
-dd2_dist<-dist(rasy_dd$beta_dist$beta2$RASY)
+meanabun_dist<-as.dist(rasy_dd$mean_dist$RASY)
+dd1_dist<-as.dist(rasy_dd$beta_dist$beta1$RASY)
+dd2_dist<-as.dist(rasy_dd$beta_dist$beta2$RASY)
 
 #make predictors as distance objects
 dbca_topo<-readRDS('data/dbca_topo.rds')
@@ -325,15 +323,18 @@ vars <- list(tpi=tpi, elevsd=elevsd, swnorth=swnorth, sweast=sweast, slopeavg=sl
              dd1_dist=dd1_dist, dd2_dist=dd2_dist, meanabun_dist=meanabun_dist,
              area_dist=areadist, samehydro_dist=same_h,n_eph=n_eph)
 
+#make synchrony matrices into distance objects
 y4_8 <- as.dist(cor17yr_xwt4_8)
 y2_4 <- as.dist(cor17yr_xwt2_4)
 geog <- as.dist(distmat17yr)
 #ycor <- as.dist(cor17yr_pear)
 
+#set up lists to store results
 #mrmrescor <- list()
 mrmres4_8 <- list()
 mrmres2_4 <- list()
 
+#loop through predictors, controlling for geographic distance
 for (nm in names(vars)) {
   dat <- list(y4_8 = y4_8, y2_4 = y2_4, x = as.dist(vars[[nm]]),geog_dist=geog)
   names(dat)[3] <- nm
@@ -357,6 +358,7 @@ for (nm in names(vars)) {
   
 }
 
+#combine results into table
 mrmrestab4_8 <- round(do.call(rbind, mrmres4_8), 3)
 mrmrestab2_4 <- round(do.call(rbind, mrmres2_4), 3)
 #mrmrestabcor <- round(do.call(rbind, mrmrescor), 3)
@@ -367,7 +369,7 @@ tabs1<-cbind(mrmrestab2_4,mrmrestab4_8)
 write.csv(tabs1,'results/mrm_results.csv')
 
 # Test Modularity and Clustering ------------------------------------------
-source('code/geogsync_helperfunctions.R') #SlustSignif, mod.in.out, spline_fit
+source('code/geogsync_helperfunctions.R') #clustSignif, mod.in.out, spline_fit
 
 diag(cor17yr_pear)<-0
 m<-cluseigen(cor17yr_pear)
@@ -377,9 +379,9 @@ diag(cor17yr_xwt2_4)<-0
 m<-cluseigen(cor17yr_xwt2_4)
 modularity(cor17yr_xwt2_4,m[[length(m)]],decomp = T) 
 
-diag(cor17yr_xwt4_6)<-0
-m<-cluseigen(cor17yr_xwt4_6)
-modularity(cor17yr_xwt4_6,m[[length(m)]],decomp = T) 
+diag(cor17yr_xwt4_8)<-0
+m<-cluseigen(cor17yr_xwt4_8)
+modularity(cor17yr_xwt4_8,m[[length(m)]],decomp = T) 
 
 rasy.corclust<-clust(dat = rasy_17yr_dt$cdat,
                      times = 2010:2026,
@@ -392,12 +394,12 @@ mean(rasy.corclust$adj[rasy.corclust$clusters[[2]]==1,],na.rm=T)
 mean(rasy.corclust$adj[rasy.corclust$clusters[[2]]==2,],na.rm=T)
 plotmap(rasy.corclust)
 
-rasy.xwtclust46<-clust(dat = rasy_17yr_dt,
+rasy.xwtclust48<-clust(dat = rasy_17yr_dt,
                      times = 2010:2026,
                      coords = data.frame(lon=rasy_17yr$Longitude,
                                          lat=rasy_17yr$Latitude),
                      method="ReXWT",
-                     tsrange = c(4,10),
+                     tsrange = c(4,8),
                      weighted = T)
 #png('xwt_clusters.png',res=500,height=5,width=5,units="in")
 
@@ -412,21 +414,21 @@ rasy.xwtclust24<-clust(dat = rasy_17yr_dt,
                      weighted = T)
 
 png('results/timescale_clust.png',res=600,height=7,width=5,units="in")
-clustmap46<-plotmap_gg(rasy.xwtclust46)+
+clustmap48<-plotmap_gg(rasy.xwtclust48)+
   labs(y="Latitude",x="Longitude")
 clustmap24<-plotmap_gg(rasy.xwtclust24)+
   labs(y="Latitude",x="")
-cowplot::plot_grid(clustmap24,clustmap46,ncol=1,labels=c("A","B"))
+cowplot::plot_grid(clustmap24,clustmap48,ncol=1,labels=c("A","B"))
 dev.off()
 
-rasy.xwtclust46<-addwpmfs(rasy.xwtclust46)
+rasy.xwtclust48<-addwpmfs(rasy.xwtclust48)
 par(mfrow=c(1,2))
 #png('xwt_mf_clust2.png',res=500,width=5,height=4,units="in")
-plotmag(get_wpmfs(rasy.xwtclust46)[[2]][[1]],las=1)
-plotmag(get_wpmfs(rasy.xwtclust46)[[2]][[2]])
+plotmag(get_wpmfs(rasy.xwtclust48)[[2]][[1]],las=1)
+plotmag(get_wpmfs(rasy.xwtclust48)[[2]][[2]])
 
-mean(rasy.xwtclust46$adj[rasy.xwtclust46$clusters[[2]]==1,],na.rm=T) #0.22
-mean(rasy.xwtclust46$adj[rasy.xwtclust46$clusters[[2]]==2,],na.rm=T) #0.43
+mean(rasy.xwtclust48$adj[rasy.xwtclust48$clusters[[2]]==1,],na.rm=T) #0.22
+mean(rasy.xwtclust48$adj[rasy.xwtclust48$clusters[[2]]==2,],na.rm=T) #0.43
 
 rasy.xwtclust24<-addwpmfs(rasy.xwtclust24)
 par(mfrow=c(1,2))
@@ -437,30 +439,57 @@ plotmag(get_wpmfs(rasy.xwtclust24)[[2]][[2]])
 mean(rasy.xwtclust24$adj[rasy.xwtclust24$clusters[[2]]==1,],na.rm=T) #0.22
 mean(rasy.xwtclust24$adj[rasy.xwtclust24$clusters[[2]]==2,],na.rm=T) #0.43
 
-#cluster analysis following Jasper Ridge paper
+#run significance testing for modularity against surrogate datasets
+d_rasy<-t(rasy_17yr_dt)
+clustsig.rasy<-ClustSignif(d_rasy,numreps=1000,burnin=500,tsranges=list(short=c(2,4),long=c(4,10)))
+clustsig.rasy$summary
 
+clustsigcor.rasy<-ClustSignif(d_rasy,numreps=1000,burnin=500,method="pearson")
+clustsigcor.rasy$summary
+
+hist(clustsig.rasy$surrmod,xlab="Surrogate Q Values",main="Real Q vs Surrogate Q")
+abline(v=clustsig.rasy$datmod_short,col="red")
+abline(v=clustsig.rasy$datmod_long,col="blue")
+
+text(x=0.1,y=250,"P = 0.95")
+
+png('results/qvalues.png',res=500,height=3.5,width=3.5,units="in")
+ggplot()+
+  geom_histogram(aes(clustsig.rasy$surrmod),fill="lightgray",color="black")+
+  geom_vline(aes(xintercept = clustsig.rasy$summary$Q_obs[1],color="Short"))+
+  geom_vline(aes(xintercept = clustsig.rasy$summary$Q_obs[2],color="Long"))+
+  theme_classic()+
+  labs(y="Number of surrogates",x="Q values")+
+  scale_color_manual(
+    name = "Timescale:",
+    values = c("Short" = "steelblue", "Long" = "firebrick")
+  )+
+  theme(legend.position="top")
+dev.off()
+
+#compare clusters and geographic distance for each timescale (NOT INCLUDED IN PAPER)
 distmat17yr<-gcdist(rasy_17yr$Longitude,rasy_17yr$Latitude)
 geog.dist<-distmat17yr[lower.tri(distmat17yr)]
 
 #do spline fits
-splinexwt46.rasy<-spline.fit(geog.dist,rasy.xwtclust46$adj) #4-6 yr timescales
+splinexwt48.rasy<-spline.fit(geog.dist,rasy.xwtclust48$adj) #4-8 yr timescales
 
 colors=c("red","blue") #blue for in-module, red for out-of-module
 
-rasy.xwtinout46<-mod.in.out(rasy.xwtclust46$clusters[[length(rasy.xwtclust46$clusters)]])
+rasy.xwtinout48<-mod.in.out(rasy.xwtclust48$clusters[[length(rasy.xwtclust48$clusters)]])
 
 png('crosswavelet_clusters.png',res=600,height=5,width=5,units="in")
-plot(splinexwt46.rasy$emp.spline$x, splinexwt46.rasy$emp.spline$y, type="l",# main="Clusters of ReXWT (4-6 yr)",
+plot(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$emp.spline$y, type="l",# main="Clusters of ReXWT (4-6 yr)",
      xlab="Distance (km)", xaxt="n",las=1,ylab="Synchrony", ylim=c(-1,1), cex.main=1, lwd=2)
 abline(h=0, col="grey")
 axis(1,at=seq(0,4,0.5))
 #abline(h=mean(lower(clust.mido.st$adj)),col="grey")
-lines(splinexwt46.rasy$emp.spline$x, splinexwt46.rasy$emp.spline$y,lwd=2)
-lines(splinexwt46.rasy$emp.spline$x, splinexwt46.rasy$spline.quantiles[1,], lty=2)
-lines(splinexwt46.rasy$emp.spline$x, splinexwt46.rasy$spline.quantiles[2,], lty=2)
-points(geog.dist, lower(rasy.xwtclust46$adj), pch=20, col=colors[lower(rasy.xwtinout46)],cex=0.8)
-points(4,mean(lower(rasy.xwtclust46$adj*ifelse(rasy.xwtinout46==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
-points(4,mean(lower(rasy.xwtclust46$adj*ifelse(rasy.xwtinout46==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
+lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$emp.spline$y,lwd=2)
+lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$spline.quantiles[1,], lty=2)
+lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$spline.quantiles[2,], lty=2)
+points(geog.dist, lower(rasy.xwtclust48$adj), pch=20, col=colors[lower(rasy.xwtinout48)],cex=0.8)
+points(4,mean(lower(rasy.xwtclust48$adj*ifelse(rasy.xwtinout48==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
+points(4,mean(lower(rasy.xwtclust48$adj*ifelse(rasy.xwtinout48==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
 #dev.off()
 
 #do spline fits
@@ -502,33 +531,5 @@ lines(splinecor.rasy$emp.spline$x, splinecor.rasy$spline.quantiles[2,], lty=2)
 points(geog.dist, lower(rasy.corclust$adj), pch=20, col=colors[lower(rasy.corinout)],cex=0.8)
 points(4,mean(lower(rasy.corclust$adj*ifelse(rasy.corinout==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
 points(4,mean(lower(rasy.corclust$adj*ifelse(rasy.corinout==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
-
-#run significance testing for modularity against surrogate datasets
-d_rasy<-t(rasy_17yr_dt)
-clustsig.rasy<-ClustSignif(d_rasy,numreps=1000,burnin=500,tsranges=list(short=c(2,4),long=c(4,10)))
-clustsig.rasy$summary
-
-clustsigcor.rasy<-ClustSignif(d_rasy,numreps=1000,burnin=500,method="pearson")
-clustsigcor.rasy$summary
-
-hist(clustsig.rasy$surrmod,xlab="Surrogate Q Values",main="Real Q vs Surrogate Q")
-abline(v=clustsig.rasy$datmod_short,col="red")
-abline(v=clustsig.rasy$datmod_long,col="blue")
-
-text(x=0.1,y=250,"P = 0.95")
-
-png('results/qvalues.png',res=500,height=3.5,width=3.5,units="in")
-ggplot()+
-  geom_histogram(aes(clustsig.rasy$surrmod),fill="lightgray",color="black")+
-  geom_vline(aes(xintercept = clustsig.rasy$summary$Q_obs[1],color="Short"))+
-  geom_vline(aes(xintercept = clustsig.rasy$summary$Q_obs[2],color="Long"))+
-  theme_classic()+
-  labs(y="Number of surrogates",x="Q values")+
-  scale_color_manual(
-    name = "Timescale:",
-    values = c("Short" = "steelblue", "Long" = "firebrick")
-  )+
-  theme(legend.position="top")
-dev.off()
 
 

@@ -1,7 +1,10 @@
-site,Latitude,Longitude
-ct,41.95,-72.14
-oh.bl,39.94,-82.81
-oh.sh,40.11,-82.96
-mo,38.78,-91.39
-ri,41.59,-71.72
-ny,41.77,-74.15
+site,Latitude,Longitude,timescale,distdecay
+ct.ya,41.95,-72.14,y,y
+oh.bl,39.94,-82.81,y,y
+oh.sh,40.11,-82.96,y,y
+mo,38.78,-91.39,y,y
+ri,41.59,-71.72,y,y
+ny,41.77,-74.15,y,y
+mb,58.73,-93.87,n,y
+vt,44.15,-73.01,n,y
+ct.nf,41.39,-72.77,n,y
