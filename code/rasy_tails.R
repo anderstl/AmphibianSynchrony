@@ -93,6 +93,9 @@ rasy_dt<-cleandat(as.matrix(rasy_mat),clev=5,times=keep_years)
 #source('Fns_taildependence.R')
 source('code/tail_functions.R')
 
+b  <- 0.3                                    # try 0.5, 0.4, 0.3, 0.25, 0.2
+td <- make_tail_dep(lower_bounds = c(0, b), upper_bounds = c(1 - b, 1))
+
 pond_ids <- rasy_comp$pondname
 n        <- nrow(rasy_mat)
 n_years  <- ncol(rasy_mat)
@@ -132,12 +135,12 @@ sa <- ncsurrog_r(t(dat), n_surr, seed = 123)    # years x sites x surrogates
 if (!attr(sa, "psd")) message("Note: correlation matrix was not positive semidefinite; nudged (see ncsurrog_r).")
 
 surr      <- matrix(NA_real_, n_surr, 2, dimnames = list(NULL, c("sum_taildep", "struct")))
-surr_mats <- vector("list", n_surr)             # kept for poster_checks.R
-for (b in seq_len(n_surr)) {
-  S <- t(sa[, , b]); rownames(S) <- rownames(dat)
+surr_mats <- vector("list", n_surr)             # kept for making histogram
+for (b_i in seq_len(n_surr)) {
+  S <- t(sa[, , b_i]); rownames(S) <- rownames(dat)
   sm <- tail_matrices(S, tail_dependence)
-  surr[b, ]      <- tail_stats(sm$upper, sm$lower)
-  surr_mats[[b]] <- sm$taildep
+  surr[b_i, ]      <- tail_stats(sm$upper, sm$lower)
+  surr_mats[[b_i]] <- sm$taildep
 }
 rm(sa)                                          # large; no longer needed
 
@@ -212,6 +215,23 @@ dev.off()
 
 fig5<-cowplot::plot_grid(fig5a,fig5b,ncol=1,labels=c("A","B"))
 ggsave("results/fig5_taildep.png", fig5, width = 5, height = 9, dpi = 600, bg = "white")
+
+sens_res <- tail_bounds_sensitivity(dat, n_surr = 999, null = "ncsurrog", seed = 1)
+sens_res_g <- tail_bounds_sensitivity(dat, n_surr = 999, null = "gaussian", seed = 1)
+print(sens_res, digits = 3); print(res_g, digits = 3)
+
+#quintile tests
+source('code/tail_quintile_test.R')
+#columns named "2006".."2026".
+
+lo <- tail_quintile_test(dat, exclude = "2014", tail = "lower", seed = 20261214)
+hi <- tail_quintile_test(dat, exclude = "2014", tail = "upper", seed = 20261214)
+lo; hi
+lo$per_year                       # per-year shares and familywise p-values
+plot_quintile_sync(lo, hi, show_years = 2006:2026)
+tail_quintile_grid(dat, exclude = "2014")  # cutoffs x tie rules, both tails
+quintile_asym_test(dat, exclude = "2014", seed = 20261214)   # crashes vs booms
+quintile_asym_test(dat, exclude = "2014", ties = "inclusive", seed = 20261214)
 
 
 #other tests, not shown since significance was not apparent

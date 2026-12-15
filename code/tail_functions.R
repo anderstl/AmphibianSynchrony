@@ -42,15 +42,56 @@ align_pair <- function(x, y, year_x = NULL, year_y = NULL, level = 0.05) {
   list(x = x, y = y)
 }
 
-#' Tail dependence strength = upper-half minus lower-half partial Spearman.
+#' Check a pair of tail bounds and warn if lower and upper windows are not
+#' mirror images, since upper - lower is only a fair comparison when the two
+#' windows cover equal areas of the copula (e.g. c(0, 0.2) and c(0.8, 1)).
+check_tail_bounds <- function(lower_bounds, upper_bounds) {
+  for (b in list(lower_bounds, upper_bounds)) {
+    if (!is.numeric(b) || length(b) != 2 || anyNA(b))
+      stop("bounds must be numeric vectors of length 2")
+    if (min(b) < 0 || max(b) > 1) stop("bounds must be between 0 and 1")
+    if (b[1] >= b[2]) stop("bounds must be given as c(low, high) with low < high")
+  }
+  if (!isTRUE(all.equal(sort(lower_bounds), sort(1 - upper_bounds))))
+    warning("lower_bounds and upper_bounds are not symmetric about 0.5 ",
+            "(expected upper = 1 - rev(lower)); upper - lower will mix ",
+            "tail asymmetry with unequal window sizes")
+  invisible(TRUE)
+}
+
+#' Tail dependence strength = upper-window minus lower-window partial Spearman.
+#'
+#' lower_bounds / upper_bounds are passed to partialSpearman(), so they bound
+#' (u + v) / 2, the position along the copula's main diagonal, NOT u and v
+#' separately. c(0, 0.2) keeps points with u + v < 0.4, a triangle in the
+#' lower-left corner. The defaults reproduce the original halves, c(0, 0.5)
+#' and c(0.5, 1), so existing results are unchanged unless you set them.
 #' Same return signature as before, so nothing downstream (surrogate test,
 #' distance decay, GLS regression) needs to change.
-tail_dependence <- function(x, y, min_n = 6, ...) {
+tail_dependence <- function(x, y, min_n = 6,
+                            lower_bounds = c(0, 0.5), upper_bounds = c(0.5, 1),
+                            ...) {
+  check_tail_bounds(lower_bounds, upper_bounds)
   al <- align_pair(x, y, ...)
   if (length(al$x) < min_n) return(c(upper = NA_real_, lower = NA_real_, tail_dep = NA_real_))
-  lower <- partialSpearman(al$x, al$y, c(0, 0.5))
-  upper <- partialSpearman(al$x, al$y, c(0.5, 1))
+  lower <- partialSpearman(al$x, al$y, lower_bounds)
+  upper <- partialSpearman(al$x, al$y, upper_bounds)
   c(upper = upper, lower = lower, tail_dep = upper - lower)
+}
+
+#' Convenience: a tail_dep function with the bounds fixed, for passing to
+#' tail_matrices() or surrogate_tail_test() as a single function, e.g.
+#'   td20 <- make_tail_dep(c(0, 0.2), c(0.8, 1))
+#'   tail_matrices(dat, td20)
+make_tail_dep <- function(lower_bounds = c(0, 0.5), upper_bounds = c(0.5, 1),
+                          min_n = 6, ...) {
+  check_tail_bounds(lower_bounds, upper_bounds)
+  force(min_n)
+  extra <- list(...)
+  function(x, y) do.call(tail_dependence,
+                         c(list(x, y, min_n = min_n,
+                                lower_bounds = lower_bounds,
+                                upper_bounds = upper_bounds), extra))
 }
 
 #' Pairwise upper-tail, lower-tail, and tail-dependence matrices for a
@@ -67,14 +108,19 @@ tail_dependence <- function(x, y, min_n = 6, ...) {
 #' the pair's lower- and upper-tail values. Computing (i, j) and (j, i)
 #' separately could therefore give a non-symmetric matrix for negatively
 #' correlated pairs.
-tail_matrices <- function(x, tail_dep) {
+#'
+#' Extra arguments in ... (e.g. lower_bounds = c(0, 0.2),
+#' upper_bounds = c(0.8, 1)) are passed to tail_dep on every call. With
+#' narrower bounds the diagonal entries are no longer near 0.5, but the test
+#' statistics use only the off-diagonal entries.
+tail_matrices <- function(x, tail_dep, ...) {
   n   <- nrow(x)
   ids <- rownames(x)
   M_upper <- matrix(NA_real_, n, n, dimnames = list(ids, ids))
   M_lower <- M_upper
   for (i in seq_len(n)) {
     for (j in i:n) {
-      td <- tail_dep(x[i, ], x[j, ])
+      td <- tail_dep(x[i, ], x[j, ], ...)
       M_upper[i, j] <- M_upper[j, i] <- td["upper"]
       M_lower[i, j] <- M_lower[j, i] <- td["lower"]
     }
@@ -120,13 +166,16 @@ nearest_corr <- function(R) {
 #'   e.g. tail_dependence
 #' @param n_years  number of years (time points) per surrogate series
 #' @param seed     optional RNG seed for reproducibility
+#' @param ...      passed to tail_dep via tail_matrices(), e.g.
+#'   lower_bounds = c(0, 0.2), upper_bounds = c(0.8, 1). Use the SAME bounds
+#'   here as for the observed matrices, or the comparison is meaningless.
 #' @return n_surr x 2 matrix of surrogate sum_taildep and struct values
 #'
 #' RUNTIME: each surrogate computes choose(n, 2) + n pairwise tail_dep calls
 #' (~1,400 for 52 ponds). Start with a small n_surr (e.g. 199) to confirm the
 #' pipeline runs, then scale up to 999-1999; consider parallelizing over
 #' surrogates (e.g. future.apply::future_lapply) if it gets slow.
-surrogate_tail_test <- function(n_surr, corr_mat, tail_dep, n_years, seed = NULL) {
+surrogate_tail_test <- function(n_surr, corr_mat, tail_dep, n_years, seed = NULL, ...) {
   if (!is.null(seed)) set.seed(seed)
   n   <- nrow(corr_mat)
   ids <- rownames(corr_mat)
@@ -144,7 +193,7 @@ surrogate_tail_test <- function(n_surr, corr_mat, tail_dep, n_years, seed = NULL
     # mvrnorm returns years x sites; transpose to site x year to match dat
     Z <- t(MASS::mvrnorm(n_years, mu = rep(0, n), Sigma = R))
     rownames(Z) <- ids
-    sm <- tail_matrices(Z, tail_dep)
+    sm <- tail_matrices(Z, tail_dep, ...)
     out[s, ] <- tail_stats(sm$upper, sm$lower)
   }
   out
