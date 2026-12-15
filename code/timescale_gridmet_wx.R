@@ -122,6 +122,47 @@ breeding_wx <- wx |>
   left_join(gps, by = "site")
 saveRDS(breeding_wx,'data/breedingwx_gridmet.rds')
 
+#load data and create winter averages
+summer_wx <- wx |>
+  mutate(tmin = tmmn - 273.15, tmax = tmmx - 273.15, #subract because temp data units are Kelvin
+         tmean = (tmin + tmax) / 2,
+         breed_year = if_else(month(date) == 12, year(date) + 1, year(date))) |>
+  filter(month(date) %in% c(6, 7, 8)) |>
+  group_by(site, breed_year) |>
+  summarise(heatwave=sum(tmax >35),
+            tmean_jja = mean(tmean), #mean temp
+            rain_total = sum(pr),
+            .groups = "drop")%>%
+  left_join(gps,by="site")%>%
+  mutate(heatwave1=lag(heatwave,n=1),
+         tmean1 = lag(tmean_jja,n=1),
+         rain_total1 = lag(rain_total, n =1),
+         heatwave2=lag(heatwave,n=2),
+         tmean2 = lag(tmean_jja,n=2),
+         rain_total2 = lag(rain_total, n =2))
+saveRDS(summer_wx,'data/summerwx_gridmet.rds')
 
+#load data and create winter averages
+fall_wx <- wx |>
+  mutate(tmin = tmmn - 273.15, tmax = tmmx - 273.15, #subract because temp data units are Kelvin
+         tmean = (tmin + tmax) / 2,
+         snow_frac = pmin(1, pmax(0, (t_rain - tmean) / (t_rain - t_snow))),
+         snow = pr * snow_frac,
+         rain = pr - snow,
+         breed_year = if_else(month(date) == 12, year(date) + 1, year(date))) |>
+  filter(month(date) %in% c(9,10,11)) |>
+  group_by(site, breed_year) |>
+  summarise(heatwave=sum(tmax >35),
+            tmean_son = mean(tmean), #mean temp
+            rain_total = sum(rain),
+            .groups = "drop")%>%
+  left_join(gps,by="site")%>%
+  mutate(heatwave1=lag(heatwave,n=1),
+         tmean1 = lag(tmean_son,n=1),
+         rain_total1 = lag(rain_total, n =1),
+         heatwave2=lag(heatwave,n=2),
+         tmean2 = lag(tmean_son,n=2),
+         rain_total2 = lag(rain_total, n =2))
+saveRDS(fall_wx,'data/fallwx_gridmet.rds')
 
 

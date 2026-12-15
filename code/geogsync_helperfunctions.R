@@ -93,8 +93,14 @@ library(ggplot2)
 #------------------------------------------------------------------------------
 ClustSignif <- function(d, numreps, burnin, method = "ReXWT",
                         tsranges = list(short = c(2, 4), long = c(4, Inf)),
-                        clev = 2, seed = NULL)
+                        clev = 3, seed = NULL)
 {
+  # clev: cleaning level applied to the surrogates. Choose the level that puts
+  # the surrogates in the same final state as d. If d was cleaned with clev = 5
+  # (Box-Cox + detrend + demean + unit variance), use clev = 3 here: the
+  # surrogates are already Gaussian, so they only need detrend + demean + unit
+  # variance.
+  
   if (!is.null(seed)) set.seed(seed)
   
   # Decide whether the method is timescale-specific (needs tsrange) or a
@@ -163,15 +169,18 @@ ClustSignif <- function(d, numreps, burnin, method = "ReXWT",
   
   # Helper: run clust on a sites x time matrix and extract the modularity of
   # the final split, the number of split levels, the number of modules in the
-  # final split, and the final membership
+  # final split, the final membership, and the mean off-diagonal synchrony
+  # (used to check that the null matches the observed synchrony level per band)
   run_clust <- function(dat, tsr) {
     args <- list(dat = dat, times = 1:lendat, coords = fakecoords, method = method)
     if (timescale_method) args$tsrange <- tsr
     res <- do.call(wsyn::clust, args)
+    a <- res$adj
     list(Q = res$modres[[length(res$modres)]]$totQ,
          nclust = length(res$clusters),
          nmod = max(unlist(res$clusters[[length(res$clusters)]])),
          membership = res$clusters[[length(res$clusters)]],
+         madj = mean(a[upper.tri(a)], na.rm = TRUE),
          clustres = res)
   }
   
@@ -180,22 +189,25 @@ ClustSignif <- function(d, numreps, burnin, method = "ReXWT",
   
   # --- Clustering of each surrogate ---
   nband <- length(tsranges)
-  surrmod <- matrix(NA, numreps, nband, dimnames = list(NULL, names(tsranges)))
-  nclust  <- matrix(NA, numreps, nband, dimnames = list(NULL, names(tsranges)))
-  nmod    <- matrix(NA, numreps, nband, dimnames = list(NULL, names(tsranges)))
+  surrmod  <- matrix(NA, numreps, nband, dimnames = list(NULL, names(tsranges)))
+  nclust   <- matrix(NA, numreps, nband, dimnames = list(NULL, names(tsranges)))
+  nmod     <- matrix(NA, numreps, nband, dimnames = list(NULL, names(tsranges)))
+  surrmadj <- matrix(NA, numreps, nband, dimnames = list(NULL, names(tsranges)))
   for (counter in 1:numreps) {
     surrdat <- t(surrs[, , counter])
     surrdat <- wsyn::cleandat(surrdat, times = 1:lendat, clev = clev)$cdat
     for (b in seq_len(nband)) {
       h <- run_clust(surrdat, tsranges[[b]])
-      surrmod[counter, b] <- h$Q
-      nclust[counter, b]  <- h$nclust
-      nmod[counter, b]    <- h$nmod
+      surrmod[counter, b]  <- h$Q
+      nclust[counter, b]   <- h$nclust
+      nmod[counter, b]     <- h$nmod
+      surrmadj[counter, b] <- h$madj
     }
   }
   
   # --- Summary table: one row per timescale band ---
-  datmod <- sapply(datres, `[[`, "Q")
+  datmod  <- sapply(datres, `[[`, "Q")
+  datmadj <- sapply(datres, `[[`, "madj")
   summ <- data.frame(
     method      = method,
     timescales  = if (timescale_method)
@@ -207,14 +219,23 @@ ClustSignif <- function(d, numreps, burnin, method = "ReXWT",
     Q_null_q025 = apply(surrmod, 2, quantile, 0.025),
     Q_null_q975 = apply(surrmod, 2, quantile, 0.975),
     Q_ses       = (datmod - colMeans(surrmod)) / apply(surrmod, 2, sd),
+    # Monte Carlo p-value counting the observed value as one draw from the
+    # null, so p can never be exactly 0
     pval        = sapply(seq_len(nband),
-                         function(b) sum(surrmod[, b] >= datmod[b]) / numreps),
+                         function(b) (sum(surrmod[, b] >= datmod[b]) + 1) /
+                           (numreps + 1)),
+    # Mean synchrony check: if madj_obs falls far outside the null range in a
+    # band, the null's synchrony level doesn't match that band
+    madj_obs        = datmadj,
+    madj_null_mean  = colMeans(surrmadj),
+    madj_null_q025  = apply(surrmadj, 2, quantile, 0.025),
+    madj_null_q975  = apply(surrmadj, 2, quantile, 0.975),
     row.names   = names(tsranges)
   )
   
   return(list(d = d, surrs = surrs, method = method, tsranges = tsranges,
               datres = datres, surrmod = surrmod, nclust = nclust, nmod = nmod,
-              summary = summ))
+              surrmadj = surrmadj, summary = summ))
 }
 
 

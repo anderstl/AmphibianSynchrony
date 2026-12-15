@@ -185,6 +185,29 @@ dev.off()
 #allwx_lag2<-readRDS('data/allwx_lag2.rds') #daymet data- currently missing most recent year
 
 #coherence with breeding conditions of the current year and 2 years prior
+summer_wx<-readRDS('data/summerwx_gridmet.rds')
+mo_wx<-summer_wx%>%
+  filter(breed_year%in%keep_years & site=="mo")
+
+summerlist <- lapply(mo_wx, function(x) {
+  matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE)
+})
+
+#tmean
+summerrain<-cleandat(summerlist$rain_total2,clev=5,times=keep_years)
+plotmag(wt(summerrain$cdat[1,],times = keep_years))
+
+res1<-coh(dat1=summerrain$cdat,dat2=rasy_dt$cdat,times=keep_years,
+          norm="powall",
+          sigmethod="fast",
+          nrand=10000,
+          f0=1)
+
+res1<-bandtest(res1,c(2,4))
+res1<-bandtest(res1,c(4,8))
+res1p<-get_bandp(res1)
+
+#coherence with breeding conditions of the current year and 2 years prior
 breed_wx<-readRDS('data/breedingwx_gridmet.rds')
 mo_wx<-breed_wx%>%
   filter(year%in%keep_years & site=="mo")

@@ -76,7 +76,7 @@ rasy.syn<-Sncf(x=rasy_filtered$Longitude,
                z=rasymat_dt,resamp = 1000,latlon = T,quiet=T)
 
 #find degree of synchrony across study area
-summary(rasy.syn)$Regional.sync #0.12
+summary(rasy.syn)$Regional.sync #0.15
 mSynch(as.matrix(rasymat_dt),na.rm=T)
 
 #png("rasy_sncf.png",res=500,height=5,width=5,units="in")
@@ -186,30 +186,36 @@ keep_sites <- rownames(sel)
 keep_years <- start:end
 
 rasy_17yr <- sel %>%
-  as.data.frame()%>%
-  mutate(row_mean = round(rowMeans(select(., `2010`:`2026`), na.rm = TRUE),0),
-         across(`2010`:`2026`, ~ coalesce(., row_mean)))%>%
-  mutate(pondname=row.names(sel))%>%
-  left_join(rasy%>%select(pondname,Latitude,Longitude),by="pondname")
+  as.data.frame() %>%
+  mutate(row_mean = round(rowMeans(select(., `2010`:`2026`), na.rm = TRUE), 0),
+         across(`2010`:`2026`, ~ coalesce(., row_mean))) %>%
+  mutate(pondname = row.names(sel)) %>%
+  left_join(rasy %>% select(pondname, Latitude, Longitude,
+                            Hydroperiod, Area),          
+            by = "pondname")
 
-rasy_17yr_mat<-rasy_17yr%>%
-  select(`2010`:`2026`)%>%
+stopifnot(identical(rasy_17yr$pondname, keep_sites))   # silent if OK; also catches duplicate ponds in `rasy`
+
+rasy_17yr_mat <- rasy_17yr %>%
+  select(`2010`:`2026`) %>%
   as.matrix()
-#24 sites for 17 years which drops zero inflated ponds
 
-#Scale data
-rasy_17yr_dt<-cleandat(as.matrix(rasy_17yr_mat),times=2010:2026,clev=5)$cdat
+rownames(rasy_17yr_mat) <- keep_sites
+# 24 sites for 17 years, which drops zero-inflated ponds
 
-#confirm timescale structure still exists in shorter time series
-mo_wmf17<-wmf(rasy_17yr_dt,keep_years)
+# Scale data
+rasy_17yr_dt <- cleandat(rasy_17yr_mat, times = 2010:2026, clev = 5)$cdat
+
+# Confirm timescale structure still exists in shorter time series
+mo_wmf17 <- wmf(rasy_17yr_dt, keep_years)
 plotmag(mo_wmf17)
-mo_wpmf17<-wpmf(rasy_17yr_dt,keep_years,sigmethod = "quick")
-plotmag(mo_wpmf17,sigthresh=0.99)
+mo_wpmf17 <- wpmf(rasy_17yr_dt, keep_years, sigmethod = "quick")
+plotmag(mo_wpmf17, sigthresh = 0.99)
 
-# Matrix Regression to Examine Geography ----------------------------------
+# Matrix Regression to Examine Geography ------------------------------------
 
-#create density dependence matrix
-# Function to calculate DD slope (direct, t-1) for a single site time series
+# Density dependence functions
+# DD slope (direct, t-1) for a single site time series
 dd_slope <- function(x) {
   xt  <- x[-length(x)]
   xt1 <- x[-1]
@@ -220,10 +226,10 @@ dd_slope <- function(x) {
   coef(lm(log1p(xt1) ~ log1p(xt)))[2]
 }
 
-# Function to calculate direct (t-1) and delayed (t-2) DD slopes for one site
+# Direct (t-1) and delayed (t-2) DD slopes for one site
 dd_slope_lag2 <- function(x) {
   n <- length(x)
-  if (n < 4) return(c(beta1 = NA, beta2 = NA))  # need enough points to fit 2 predictors
+  if (n < 4) return(c(beta1 = NA, beta2 = NA))
   
   xt  <- x[3:n]        # response, time t
   xt1 <- x[2:(n - 1)]  # lag 1 (t-1) -- direct DD
@@ -232,16 +238,14 @@ dd_slope_lag2 <- function(x) {
   keep <- !is.na(xt) & !is.na(xt1) & !is.na(xt2)
   xt  <- xt[keep]; xt1 <- xt1[keep]; xt2 <- xt2[keep]
   
-  if (sum(keep) < 4) return(c(beta1 = NA, beta2 = NA))  # need df for 2 slopes + intercept
+  if (sum(keep) < 4) return(c(beta1 = NA, beta2 = NA))
   
   fit <- lm(log1p(xt) ~ log1p(xt1) + log1p(xt2))
   co  <- coef(fit)
   c(beta1 = unname(co[2]), beta2 = unname(co[3]))
 }
 
-# Master function: takes a matrix (sites x years), can be of multiple species (sites) stored in a list
-# and returns a pairwise Euclidean distance matrix 
-
+# Master function: list of site x year matrices -> pairwise |xi - xj| matrices
 calc_dd_dissim <- function(d_list, lag = 1, scale_by_meanSD = TRUE) {
   site.means <- lapply(d_list, function(mat) rowMeans(log1p(mat), na.rm = TRUE))
   
@@ -258,8 +262,6 @@ calc_dd_dissim <- function(d_list, lag = 1, scale_by_meanSD = TRUE) {
     stop("lag must be 1 or 2")
   }
   
-  # pairwise |xi - xj| matrices, one per data set;
-  # optionally divided by the mean of the per-data-set SDs
   dist1d <- function(x_list, scale = TRUE) {
     sdX <- if (scale) mean(sapply(x_list, sd, na.rm = TRUE)) else 1
     lapply(x_list, function(x) as.matrix(dist(x / sdX)))
@@ -271,53 +273,44 @@ calc_dd_dissim <- function(d_list, lag = 1, scale_by_meanSD = TRUE) {
   )
 }
 
-rasy_dd<-calc_dd_dissim(list(RASY=rasy_17yr_mat),lag=2,scale_by_meanSD = F)
+rasy_dd <- calc_dd_dissim(list(RASY = rasy_17yr_mat), lag = 2, scale_by_meanSD = FALSE)
 
-#turn mean abundance and lag1 and lag 2 Pollard estimates into dissimilarity matrices
-meanabun_dist<-as.dist(rasy_dd$mean_dist$RASY)
-dd1_dist<-as.dist(rasy_dd$beta_dist$beta1$RASY)
-dd2_dist<-as.dist(rasy_dd$beta_dist$beta2$RASY)
+# Mean abundance and lag-1 / lag-2 Pollard estimates as dissimilarities
+meanabun_dist <- as.dist(rasy_dd$mean_dist$RASY)
+dd1_dist      <- as.dist(rasy_dd$beta_dist$beta1$RASY)
+dd2_dist      <- as.dist(rasy_dd$beta_dist$beta2$RASY)
 
-#make predictors as distance objects
-dbca_topo<-readRDS('data/dbca_topo.rds')
-dbca_topo17yr<-dbca_topo%>%
+# Topography ----------------------------------------------------------------
+dbca_topo17yr <- readRDS("data/dbca_topo.rds") %>%
   sf::st_drop_geometry() %>%
-  dplyr::filter(pondname%in%c(rasy_17yr$pondname))
-head(dbca_topo17yr)
+  filter(pondname %in% keep_sites) %>%
+  slice(match(keep_sites, pondname))                 #put rows in master order
 
-#set up topographical variables as distance matrices (dissimilarity)
-east<-dist(as.numeric(dbca_topo17yr$eastness))
-north<-dist(as.numeric(dbca_topo17yr$northness))
-slope<-dist(as.numeric(dbca_topo17yr$slope))
-slopeavg<-dist(as.numeric(dbca_topo17yr$slope_mean_r300))
-swnorth<-dist(as.numeric(dbca_topo17yr$sw_northness_r300))
-sweast<-dist(as.numeric(dbca_topo17yr$sw_eastness_r300))
-tpi<-dist(as.numeric(dbca_topo17yr$tpi_r300))
-elevsd<-dist(as.numeric(dbca_topo17yr$elev_sd_r300))
+stopifnot(identical(dbca_topo17yr$pondname, keep_sites))
 
-#set up hydro distance matrices
-rasy_17yr<-merge(rasy_17yr,rasy[,c("pondname","Hydroperiod","Area")],by="pondname")
+east     <- dist(as.numeric(dbca_topo17yr$eastness))
+north    <- dist(as.numeric(dbca_topo17yr$northness))
+slope    <- dist(as.numeric(dbca_topo17yr$slope))
+slopeavg <- dist(as.numeric(dbca_topo17yr$slope_mean_r300))
+swnorth  <- dist(as.numeric(dbca_topo17yr$sw_northness_r300))
+sweast   <- dist(as.numeric(dbca_topo17yr$sw_eastness_r300))
+tpi      <- dist(as.numeric(dbca_topo17yr$tpi_r300))
+elevsd   <- dist(as.numeric(dbca_topo17yr$elev_sd_r300))
 
-eph <- as.numeric(rasy_17yr$Hydroperiod == "ephem")   # 1 = ephemeral, 0 = permanent
-n_eph  <- as.dist(outer(eph, eph, "+"))   # 0, 1, 2 ephemeral ponds in the pair
-same_h <- as.dist(outer(eph, eph, "=="))  # 1 = same hydroperiod, 0 = mixed
+# Hydroperiod and area (Hydroperiod/Area already joined above, in order) ------
+eph    <- as.numeric(rasy_17yr$Hydroperiod == "ephem")   # 1 = ephemeral, 0 = permanent
+n_eph  <- as.dist(outer(eph, eph, "+"))                  # 0, 1, 2 ephemeral ponds in pair
+same_h <- as.dist(outer(eph, eph, "=="))                 # 1 = same hydroperiod, 0 = mixed
 
-#set up pond area distance matrix
-areadist<-dist(as.numeric(rasy_17yr$Area))
+areadist <- dist(as.numeric(rasy_17yr$Area))
 
-#set up euclidean distance matrix
-distmat17yr<-gcdist(rasy_17yr$Longitude,rasy_17yr$Latitude)
-#geog.dist<-distmat17yr[lower.tri(distmat17yr)]
+# Geographic distance --------------------------------------------------------
+distmat17yr <- gcdist(rasy_17yr$Longitude, rasy_17yr$Latitude)
 
-#run models with distance
-#predictors- aspect, elevation?, area, hydroperiod, distance, density dependence in egg stage, density dependence in terrestrial environment
-library(ecodist)
-
-#cross wavelet geography test
-#make synchrony matrices
-cor17yr_xwt4_8<-synmat(rasy_17yr_dt,times = 2010:2026,method = "ReXWT",tsrange=c(4,8))
-cor17yr_xwt2_4<-synmat(rasy_17yr_dt,times = 2010:2026,method = "ReXWT",tsrange=c(2,4))
-cor17yr_pear<-synmat(rasy_17yr_dt,times = 2010:2026,method = "pearson")
+# Synchrony matrices (rows follow rasy_17yr_dt = master order) ---------------
+cor17yr_xwt4_8 <- synmat(rasy_17yr_dt, times = 2010:2026, method = "ReXWT", tsrange = c(4, 8))
+cor17yr_xwt2_4 <- synmat(rasy_17yr_dt, times = 2010:2026, method = "ReXWT", tsrange = c(2, 4))
+cor17yr_pear   <- synmat(rasy_17yr_dt, times = 2010:2026, method = "pearson")
 
 vars <- list(tpi=tpi, elevsd=elevsd, swnorth=swnorth, sweast=sweast, slopeavg=slopeavg,
              dd1_dist=dd1_dist, dd2_dist=dd2_dist, meanabun_dist=meanabun_dist,
@@ -335,6 +328,7 @@ mrmres4_8 <- list()
 mrmres2_4 <- list()
 
 #loop through predictors, controlling for geographic distance
+library(ecodist)
 for (nm in names(vars)) {
   dat <- list(y4_8 = y4_8, y2_4 = y2_4, x = as.dist(vars[[nm]]),geog_dist=geog)
   names(dat)[3] <- nm
@@ -366,7 +360,97 @@ mrmrestab2_4 <- round(do.call(rbind, mrmres2_4), 3)
 tabs1 <- cbind(mrmrestab2_4, mrmrestab4_8)
 
 tabs1<-cbind(mrmrestab2_4,mrmrestab4_8)
+tabs1
 write.csv(tabs1,'results/mrm_results.csv')
+
+# Pairs table for MLPE ---------------------------------------------------------
+nm <- function(x) { m <- as.matrix(x); dimnames(m) <- list(keep_sites, keep_sites); m }
+
+lt  <- lower.tri(diag(length(keep_sites)))
+idx <- which(lt, arr.ind = TRUE)          # same column-major order as m[lt]
+
+pairs <- data.frame(
+  pop1      = factor(keep_sites[idx[, 1]], levels = keep_sites),
+  pop2      = factor(keep_sites[idx[, 2]], levels = keep_sites),
+  #sync_pear = nm(cor17yr_pear)[lt],
+  sync_2_4  = nm(cor17yr_xwt2_4)[lt],
+  sync_4_8  = nm(cor17yr_xwt4_8)[lt],
+  dist      = nm(distmat17yr)[lt],
+  meanab    = nm(meanabun_dist)[lt],
+  dd1       = nm(dd1_dist)[lt],
+  dd2       = nm(dd2_dist)[lt],
+  area      = nm(areadist)[lt],
+  n_eph     = factor(nm(n_eph)[lt]),      # 0/1/2: categorical
+  same_h    = as.numeric(nm(same_h)[lt]),
+  east      = nm(east)[lt],
+  north     = nm(north)[lt],
+  slope     = nm(slope)[lt],
+  slopeavg  = nm(slopeavg)[lt],
+  swnorth   = nm(swnorth)[lt],
+  sweast    = nm(sweast)[lt],
+  tpi       = nm(tpi)[lt],
+  elevsd    = nm(elevsd)[lt]
+)
+stopifnot(nrow(pairs) == choose(length(keep_sites), 2))   # 276 for 24 sites
+
+# Responses: Fisher z for Pearson; check ReXWT ranges before transforming
+pairs$sync_pear_z <- atanh(pairs$sync_pear)
+range(pairs$sync_2_4); range(pairs$sync_4_8)
+
+# Standardize continuous predictors (comparable coefficients)
+cont <- c("dist", "meanab", "dd1", "dd2", "area",
+          "east", "north", "slope", "slopeavg", "swnorth", "sweast", "tpi", "elevsd")
+pairs[cont] <- lapply(pairs[cont], function(v) as.numeric(scale(v)))
+
+# MLPE models ------------------------------------------------------------------
+responses <- c(xwt2_4 = "sync_2_4", xwt4_8 = "sync_4_8") #pearson = "sync_pear_z", 
+preds <- c("meanab", "dd1", "dd2", "area", "n_eph", "same_h",
+           "east", "north", "slope", "slopeavg", "swnorth", "sweast", "tpi", "elevsd")
+
+fit_mlpe <- function(resp, pred = NULL, method = "REML") {
+  f <- reformulate(c("dist", pred), response = resp)
+  gls(f, correlation = corMLPE(form = ~ pop1 + pop2),
+      data = pairs, method = method)
+}
+
+library(nlme)
+library(corMLPE)
+mlpe_res <- list()
+for (r in names(responses)) {
+  resp <- responses[[r]]
+  m0   <- fit_mlpe(resp, method = "ML")                 # dist-only baseline
+  
+  for (p in preds) {
+    out <- tryCatch({
+      m_reml <- fit_mlpe(resp, p)
+      m_ml   <- fit_mlpe(resp, p, method = "ML")
+      
+      tt   <- summary(m_reml)$tTable
+      ci   <- intervals(m_reml, which = "coef")$coef
+      rows <- grep(paste0("^", p), rownames(tt))        # >1 row for factor n_eph
+      lrt  <- anova(m0, m_ml)
+      
+      data.frame(
+        response = r, predictor = p, term = rownames(tt)[rows],
+        est = tt[rows, "Value"], se = tt[rows, "Std.Error"], p_wald = tt[rows, "p-value"],
+        lwr = ci[rows, "lower"], upr = ci[rows, "upper"],
+        dist_est = tt["dist", "Value"], dist_p = tt["dist", "p-value"],
+        p_lrt = lrt$`p-value`[2], dAIC = AIC(m_ml) - AIC(m0),
+        rho = coef(m_reml$modelStruct$corStruct, unconstrained = FALSE)
+      )
+    }, error = function(e) {
+      message(r, " / ", p, ": ", conditionMessage(e))
+      NULL
+    })
+    mlpe_res[[paste(r, p)]] <- out
+  }
+}
+
+mlpe_results <- do.call(rbind, mlpe_res); rownames(mlpe_results) <- NULL
+mlpe_results[order(mlpe_results$response, mlpe_results$p_lrt), ]
+p.adjust(mlpe_results$p_lrt, "fdr")
+
+write.csv(mlpe_results,'results/mlpe_results.csv')
 
 # Test Modularity and Clustering ------------------------------------------
 source('code/geogsync_helperfunctions.R') #clustSignif, mod.in.out, spline_fit
@@ -414,10 +498,12 @@ rasy.xwtclust24<-clust(dat = rasy_17yr_dt,
                      weighted = T)
 
 png('results/timescale_clust.png',res=600,height=7,width=5,units="in")
-clustmap48<-plotmap_gg(rasy.xwtclust48)+
-  labs(y="Latitude",x="Longitude")
-clustmap24<-plotmap_gg(rasy.xwtclust24)+
-  labs(y="Latitude",x="")
+clustmap48<-plotmap_gg(rasy.xwtclust48,spltlvl = 1)+
+  labs(y="Latitude",x="Longitude")+
+  scale_color_manual(values="maroon")
+clustmap24<-plotmap_gg(rasy.xwtclust24,spltlvl = 1)+
+  labs(y="Latitude",x="")+
+  scale_color_manual(values="maroon")
 cowplot::plot_grid(clustmap24,clustmap48,ncol=1,labels=c("A","B"))
 dev.off()
 
@@ -441,30 +527,26 @@ mean(rasy.xwtclust24$adj[rasy.xwtclust24$clusters[[2]]==2,],na.rm=T) #0.43
 
 #run significance testing for modularity against surrogate datasets
 d_rasy<-t(rasy_17yr_dt)
-clustsig.rasy<-ClustSignif(d_rasy,numreps=1000,burnin=500,tsranges=list(short=c(2,4),long=c(4,10)))
+clustsig.rasy2<-ClustSignif(d_rasy,numreps=1000,burnin=500,tsranges=list(short=c(2,4),long=c(4,8)),clev = 3)
 clustsig.rasy$summary
 
-clustsigcor.rasy<-ClustSignif(d_rasy,numreps=1000,burnin=500,method="pearson")
-clustsigcor.rasy$summary
-
-hist(clustsig.rasy$surrmod,xlab="Surrogate Q Values",main="Real Q vs Surrogate Q")
-abline(v=clustsig.rasy$datmod_short,col="red")
-abline(v=clustsig.rasy$datmod_long,col="blue")
+# clustsigcor.rasy<-ClustSignif(d_rasy,numreps=1000,burnin=500,method="pearson")
+# clustsigcor.rasy$summary
 
 text(x=0.1,y=250,"P = 0.95")
 
-png('results/qvalues.png',res=500,height=3.5,width=3.5,units="in")
-ggplot()+
-  geom_histogram(aes(clustsig.rasy$surrmod),fill="lightgray",color="black")+
-  geom_vline(aes(xintercept = clustsig.rasy$summary$Q_obs[1],color="Short"))+
-  geom_vline(aes(xintercept = clustsig.rasy$summary$Q_obs[2],color="Long"))+
+png('results/qvalues.png',res=500,height=7,width=3.5,units="in")
+qshort<-ggplot()+
+  geom_histogram(aes(clustsig.rasy$surrmod[,1]),fill="lightgray",color="black")+
+  geom_vline(aes(xintercept = clustsig.rasy$summary$Q_obs[1]),linewidth=2,color="steelblue")+
   theme_classic()+
-  labs(y="Number of surrogates",x="Q values")+
-  scale_color_manual(
-    name = "Timescale:",
-    values = c("Short" = "steelblue", "Long" = "firebrick")
-  )+
-  theme(legend.position="top")
+  labs(y="Number of surrogates",x="Q values")
+qlong<-ggplot()+
+  geom_histogram(aes(clustsig.rasy$surrmod[,2]),fill="lightgray",color="black")+
+  geom_vline(aes(xintercept = clustsig.rasy$summary$Q_obs[2]),linewidth=2,color="steelblue")+
+  theme_classic()+
+  labs(y="Number of surrogates",x="Q values")
+cowplot::plot_grid(qshort,qlong,ncol=1,labels=LETTERS[1:2])
 dev.off()
 
 #compare clusters and geographic distance for each timescale (NOT INCLUDED IN PAPER)
