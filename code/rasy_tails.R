@@ -14,7 +14,6 @@ rasy$X2014 <- NA_integer_        # late survey: treat 2014 as missing for every 
 source("code/sync_data_assessment.R")
 rasy.wide <- rasy %>% select(pondname, X2006:X2026)
 m <- prep_wide(rasy.wide, site_col = "pondname")
-# ... diagnostics as before, using the SAME rules below ...
 
 rules <- list(min_complete = 18/21, max_zero_prop = 0.5, min_nonzero = 8)   # one rule set
 start <- 2006; end <- 2026
@@ -311,7 +310,7 @@ gls_results <- imap_dfr(drivers, ~ test_driver(.y, .x)) %>%
   arrange(p)%>%
   mutate(round(across(mean_driver_td:p_fdr),digits=3))
 print(as.data.frame(gls_results))
-write.csv(gls_results, "results/tab2_gls.csv", row.names = FALSE)
+write.csv(gls_results, "results/tabs3_gls.csv", row.names = FALSE)
 
 
 taildriver_pl<-ggplot(as.data.frame(gls_results),aes(estimate,driver))+
@@ -332,7 +331,7 @@ plot_driver <- function(drv_name) {
       tibble(pond = p, driver_tail_dep = unname(td["tail_dep"]))
     }), by = "pond") %>%
     filter(is.finite(sync_tail_dep), is.finite(driver_tail_dep))
-  r <- results[results$driver == drv_name, ]
+  r <- gls_results[gls_results$driver == drv_name, ]
   ggplot(d, aes(driver_tail_dep, sync_tail_dep)) +
     geom_point() +
     geom_smooth(method = "lm", se = TRUE, color = "darkgreen") +

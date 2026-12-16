@@ -26,21 +26,22 @@ catalog |>
 
 #load data points
 gps<-read.csv('data/coords.csv')
+gps<-gps%>%filter(site!="mb")
 pts <- st_as_sf(gps, coords = c("Longitude", "Latitude"), crs = 4326)
 
 #get data- only reloads everything if new year added. if new site added, only adds the new site
-if (file.exists("wx_gridmet.rds")) {
-  wx <- readRDS("wx_gridmet.rds")
+if (file.exists("data/wx_gridmet.rds")) {
+  wx <- readRDS("data/wx_gridmet.rds")
 } else {
   wx <- map(seq_len(nrow(pts)), function(i) {
     out <- getGridMET(AOI = pts[i, ],
                       varname = c("tmmn", "tmmx", "pr"),
                       startDate = "1999-10-01",
-                      endDate   = "2026-03-31")
+                      endDate   = "2026-11-30")
     out$site <- pts$site[i]   # use your own ID column name here
     out
   }) |> list_rbind()
-  saveRDS(wx, "gridmet_sites.rds")
+  saveRDS(wx, "data/wx_gridmet.rds")
 }
 
 t_snow <- 0     # all snow at or below this daily mean (°C)
@@ -92,7 +93,11 @@ med <- tibble::tribble(
   "ri",    "04-01",
   "ny",    "04-08"
   # "oh.bl", "MM-DD",
-  # "oh.sh", "MM-DD"
+  # "oh.sh", "MM-DD",
+  #"ct.nf", "MM-DD",
+  #"vt", "MM-DD",
+  #"mb", "MM-DD",
+  
 )
 
 breeding_wx <- wx |>

@@ -18,16 +18,6 @@ rasy <- read.csv("data/rasy.csv",fileEncoding="latin1")
 pond_info <- read.csv("data/pond_attributes.csv",na.strings=c(""))
 rasy<-merge(rasy,pond_info,by="pondname")
 
-#replace 2014 with time series median due to shit surveys that year
-rasy<-rasy %>%
-  rowwise() %>%
-  mutate(X2014 = if_else(
-    is.na(X2014),
-    X2014,
-    as.integer(median(c_across(X2006:X2026), na.rm = TRUE))
-  )) %>%
-  ungroup()
-
 #Convert to long format
 rasy_long<-rasy%>%
   select(pondname,X2006:X2026)%>%
@@ -47,28 +37,26 @@ ggplot(rasy_long,aes(Year,Count,color=pondname))+
   scale_x_continuous(breaks=seq(2006,2026,1),labels=c("2006",rep("",3),"2010",rep("",3),"2014",rep("",3),"2018",rep("",3),"2022",rep("",3),"2026"))
 dev.off()
 
-#Remove data sets that are > 50% 0 or all NA
+#Remove time series that are > 50% 0 or all NA
 rasymat <- rasy %>%
+  mutate(X2014=NA)%>%
   select(X2006:X2026)
 
-keep <- rowMeans(rasymat == 0, na.rm = TRUE) <= 0.5 & rowSums(!is.na(rasymat)) > 0
+n_obs <- rowSums(!is.na(rasymat))
+keep  <- rowMeans(rasymat == 0, na.rm = TRUE) <= 0.5 & n_obs >= 8
+ov <- crossprod(!is.na(t(as.matrix(rasymat[keep, ]))))
+min(ov[upper.tri(ov)])     # smallest number of shared years for any pair
+
 rasymat_filtered <- rasymat[keep, , drop = FALSE]
 
-#scale matrix
-rasymat_dt<-rasymat_filtered%>%
-  rowwise() %>%
-  mutate(
-    # Store row mean and standard deviation
-    row_mean = mean(c_across(everything()),na.rm=T),
-    row_sd = sd(c_across(everything()),na.rm=T),
-    # Scale all original columns
-    across(X2006:X2026, ~ (.x - row_mean) / row_sd)
-  ) %>%
-  ungroup()%>%
-  select(X2006:X2026)
+nrow(rasy_filtered)          # compare with the number of ponds in rasy.csv
+
+#detrend time series
+detrend_na <- function(x, t) { ok <- !is.na(x); x[ok] <- resid(lm(x[ok] ~ t[ok])); x }
+yrs <- 2006:2026
+rasymat_dt <- t(apply(as.matrix(rasymat_filtered), 1, detrend_na, t = yrs))
 
 # Standard Synchrony Analysis ---------------------------------------------
-rasy_filtered <- rasy[keep, , drop = FALSE]
 
 #perform cross correlation analysis
 rasy.syn<-Sncf(x=rasy_filtered$Longitude,
@@ -76,7 +64,7 @@ rasy.syn<-Sncf(x=rasy_filtered$Longitude,
                z=rasymat_dt,resamp = 1000,latlon = T,quiet=T)
 
 #find degree of synchrony across study area
-summary(rasy.syn)$Regional.sync #0.15
+summary(rasy.syn)$Regional.sync
 mSynch(as.matrix(rasymat_dt),na.rm=T)
 
 #png("rasy_sncf.png",res=500,height=5,width=5,units="in")
@@ -97,7 +85,7 @@ ggplot()+
                   ymax = as.vector(rasy.syn$boot$boot.summary$predicted$y[10,])),fill="gray")+
   geom_point(aes(as.vector(distmat),as.vector(cormat)),shape=21,fill="cornflowerblue")+
   labs(y="Pearson Correlation",x="Distance (km)")+
-  geom_line(aes(as.vector(rasy.syn$real$predicted$x),as.vector(rasy.syn$real$predicted$y)),size=1)+
+  geom_line(aes(as.vector(rasy.syn$real$predicted$x),as.vector(rasy.syn$real$predicted$y)),linewidth=1)+
   theme_classic()+
   scale_x_continuous(breaks=seq(0,5,0.5),limits=c(0,5),labels=c(0,"",1,"",2,"",3,"",4,"",5))+
   scale_y_continuous(breaks=seq(-1,1,.25),limits=c(-1,1))+
@@ -105,111 +93,77 @@ ggplot()+
   theme(axis.text=element_text(size=14),axis.title=element_text(size=17))
 dev.off()
 
-#perform cross correlation analysis on complete time series (rasy_comp from timescale code)
-gps<-rasy%>%
-  filter(pondname%in%c(unique(rasy_comp$pondname)))%>%
-  select(pondname,Latitude,Longitude)%>%
-  arrange(pondname)
-
-rasy.syn<-Sncf(x=gps$Longitude,
-               y=gps$Latitude,na.rm=T,
-               z=rasy_compmat,resamp = 1000,latlon = T,quiet=T)
-
-#find degree of synchrony across study area
-summary(rasy.syn)$Regional.sync #0.12
-
-#png("rasy_sncf.png",res=500,height=5,width=5,units="in")
-par(mar=c(4,5,2,1))
-plot(rasy.syn,xlab="Distance (km)",cex.lab=1.5,cex.axis=1.25,las=1,ylim=c(-1,1))
-title(main="DBCA Wood Frog Egg Mass Counts, 2006-2026",cex=0.5)
-#dev.off()
-
-#manually plot geographic distance vs correlation
-distmat<-gcdist(gps$Longitude,gps$Latitude)
-cormat <- cor(t(as.matrix(rasy_compmat)), method="pearson")
-diag(cormat) <- NA
-
-png("results/rasycomp_dist.png",res=500,height=5,width=5,units="in")
-mo_sncf<-ggplot()+
-  geom_ribbon(aes(x=as.vector(rasy.syn$boot$boot.summary$predicted$x),
-                  ymin = as.vector(rasy.syn$boot$boot.summary$predicted$y[2,]),
-                  ymax = as.vector(rasy.syn$boot$boot.summary$predicted$y[10,])),fill="gray")+
-  geom_point(aes(as.vector(distmat),as.vector(cormat)),shape=21,fill="cornflowerblue")+
-  labs(y="Pearson Correlation",x="Distance (km)")+
-  geom_line(aes(as.vector(rasy.syn$real$predicted$x),as.vector(rasy.syn$real$predicted$y)),size=1)+
-  theme_classic()+
-  scale_x_continuous(breaks=seq(0,3.5,0.5),limits=c(0,3.5))+
-  scale_y_continuous(breaks=seq(-0.75,1,.25),limits=c(-0.75,1))+
-  geom_hline(yintercept=0)+
-  theme(axis.text=element_text(size=14),axis.title=element_text(size=17))
-mo_sncf
-dev.off()
-saveRDS(mo_sncf,'results/mo_sncf.rds')
+# #perform cross correlation analysis on complete time series (rasy_comp from timescale code)
+# gps<-rasy%>%
+#   filter(pondname%in%c(unique(rasy_comp$pondname)))%>%
+#   select(pondname,Latitude,Longitude)%>%
+#   arrange(pondname)
+# 
+# rasy.syn<-Sncf(x=gps$Longitude,
+#                y=gps$Latitude,na.rm=T,
+#                z=rasy_compmat,resamp = 1000,latlon = T,quiet=T)
+# 
+# #find degree of synchrony across study area
+# summary(rasy.syn)$Regional.sync #0.12
+# 
+# #png("rasy_sncf.png",res=500,height=5,width=5,units="in")
+# par(mar=c(4,5,2,1))
+# plot(rasy.syn,xlab="Distance (km)",cex.lab=1.5,cex.axis=1.25,las=1,ylim=c(-1,1))
+# title(main="DBCA Wood Frog Egg Mass Counts, 2006-2026",cex=0.5)
+# #dev.off()
+# 
+# #manually plot geographic distance vs correlation
+# distmat<-gcdist(gps$Longitude,gps$Latitude)
+# cormat <- cor(t(as.matrix(rasy_compmat)), method="pearson")
+# diag(cormat) <- NA
+# 
+# png("results/rasycomp_dist.png",res=500,height=5,width=5,units="in")
+# mo_sncf<-ggplot()+
+#   geom_ribbon(aes(x=as.vector(rasy.syn$boot$boot.summary$predicted$x),
+#                   ymin = as.vector(rasy.syn$boot$boot.summary$predicted$y[2,]),
+#                   ymax = as.vector(rasy.syn$boot$boot.summary$predicted$y[10,])),fill="gray")+
+#   geom_point(aes(as.vector(distmat),as.vector(cormat)),shape=21,fill="cornflowerblue")+
+#   labs(y="Pearson Correlation",x="Distance (km)")+
+#   geom_line(aes(as.vector(rasy.syn$real$predicted$x),as.vector(rasy.syn$real$predicted$y)),size=1)+
+#   theme_classic()+
+#   scale_x_continuous(breaks=seq(0,3.5,0.5),limits=c(0,3.5))+
+#   scale_y_continuous(breaks=seq(-0.75,1,.25),limits=c(-0.75,1))+
+#   geom_hline(yintercept=0)+
+#   theme(axis.text=element_text(size=14),axis.title=element_text(size=17))
+# mo_sncf
+# dev.off()
+# saveRDS(mo_sncf,'results/mo_sncf.rds')
 
 # Geography of Synchrony --------------------------------------------------
 source("code/sync_data_assessment.R")
-rasy.wide<-rasy%>%
-  select(pondname,X2006:X2026)
+rasy.wide <- rasy %>% select(pondname, X2006:X2026)
 m <- prep_wide(rasy.wide, site_col = "pondname")
+# ... diagnostics as before, using the SAME rules below ...
 
-site_summary(m)            # per-site years, gaps, completeness, zeros
-year_summary(m)            # per-year sites surveyed, zeros
-sites_by_years(m)          # sites with >= X years (any vs consecutive)
-
-# zero inflation: first look, then choose a cutoff
-zero_summary(m)
-plot_zeros(m, cutoffs = c(0.25, 0.5))
-compare_zero_tolerance(m, cutoffs = c(0.25, 0.5, 0.75, 1), min_len = 10)
-
-# imputation tolerance (default is 90% complete)
-compare_missing_tolerance(m, completeness = c(1, 0.9), min_len = 10)
-
-# main trade-off with chosen rules
-tr <- window_tradeoff(m, min_len = 10, min_complete = 0.9, max_zero_prop = 0.5)
-tr[tr$pareto, ]
-plot_tradeoff(tr)
-
-# chosen option, e.g. 17 years (use the SAME rules throughout):
-best <- tr[tr$n_years == 17, ]
-plot_coverage(m, best$start, best$end, min_complete = 0.9, max_zero_prop = 0.5)
-dat_use <- window_sites(m, best$start, best$end, min_complete = 0.9,
-                        max_zero_prop = 0.5)
-attr(dat_use, "site_stats")       # NAs and zeros per site in the window
-attr(dat_use, "n_NA_remaining")   # values to impute
-
-rules <- list(min_complete = 0.9, max_zero_prop = 0.5, min_nonzero = 8)
-start <- 2010; end <- 2026          # your chosen window
-
+rules <- list(min_complete = 0.9, max_zero_prop = 0.5, min_nonzero = 8)   # one rule set
+start <- 2010; end <- 2026
 sel <- do.call(window_sites, c(list(m, start, end), rules))
+keep_sites <- rownames(sel); keep_years <- start:end
+obs_mask <- !is.na(as.matrix(sel))                     # TRUE = real count
 
-keep_sites <- rownames(sel)
-keep_years <- start:end
-
-rasy_17yr <- sel %>%
+rasy_geocomp <- sel %>%
   as.data.frame() %>%
-  mutate(row_mean = round(rowMeans(select(., `2010`:`2026`), na.rm = TRUE), 0),
+  mutate(row_mean = round(rowMeans(select(., `2010`:`2026`), na.rm = TRUE)),  # observed years only
          across(`2010`:`2026`, ~ coalesce(., row_mean))) %>%
   mutate(pondname = row.names(sel)) %>%
-  left_join(rasy %>% select(pondname, Latitude, Longitude,
-                            Hydroperiod, Area),          
-            by = "pondname")
+  left_join(rasy %>% select(pondname, Latitude, Longitude,Hydroperiod,Area), by = "pondname")
+stopifnot(nrow(rasy_geocomp) == nrow(sel), !anyNA(rasy_geocomp$Latitude))       # no duplicates, all matched
 
-stopifnot(identical(rasy_17yr$pondname, keep_sites))   # silent if OK; also catches duplicate ponds in `rasy`
+rasy_geomat <- rasy_geocomp %>% select(`2010`:`2026`) %>% as.matrix()
+rasy_geo_dt  <- cleandat(rasy_geomat, clev = 5, times = keep_years)  # wavelets: complete series
 
-rasy_17yr_mat <- rasy_17yr %>%
-  select(`2010`:`2026`) %>%
-  as.matrix()
-
-rownames(rasy_17yr_mat) <- keep_sites
-# 24 sites for 17 years, which drops zero-inflated ponds
-
-# Scale data
-rasy_17yr_dt <- cleandat(rasy_17yr_mat, times = 2010:2026, clev = 5)$cdat
+geo_dat <- rasy_geo_dt$cdat
+rownames(geo_dat) <- rasy_geocomp$pondname
 
 # Confirm timescale structure still exists in shorter time series
-mo_wmf17 <- wmf(rasy_17yr_dt, keep_years)
+mo_wmf17 <- wmf(geo_dat, keep_years)
 plotmag(mo_wmf17)
-mo_wpmf17 <- wpmf(rasy_17yr_dt, keep_years, sigmethod = "quick")
+mo_wpmf17 <- wpmf(geo_dat, keep_years, sigmethod = "quick")
 plotmag(mo_wpmf17, sigthresh = 0.99)
 
 # Matrix Regression to Examine Geography ------------------------------------
@@ -273,7 +227,7 @@ calc_dd_dissim <- function(d_list, lag = 1, scale_by_meanSD = TRUE) {
   )
 }
 
-rasy_dd <- calc_dd_dissim(list(RASY = rasy_17yr_mat), lag = 2, scale_by_meanSD = FALSE)
+rasy_dd <- calc_dd_dissim(list(RASY = rasy_geomat), lag = 2, scale_by_meanSD = FALSE)
 
 # Mean abundance and lag-1 / lag-2 Pollard estimates as dissimilarities
 meanabun_dist <- as.dist(rasy_dd$mean_dist$RASY)
@@ -298,19 +252,19 @@ tpi      <- dist(as.numeric(dbca_topo17yr$tpi_r300))
 elevsd   <- dist(as.numeric(dbca_topo17yr$elev_sd_r300))
 
 # Hydroperiod and area (Hydroperiod/Area already joined above, in order) ------
-eph    <- as.numeric(rasy_17yr$Hydroperiod == "ephem")   # 1 = ephemeral, 0 = permanent
+eph    <- as.numeric(rasy_geocomp$Hydroperiod == "ephem")   # 1 = ephemeral, 0 = permanent
 n_eph  <- as.dist(outer(eph, eph, "+"))                  # 0, 1, 2 ephemeral ponds in pair
 same_h <- as.dist(outer(eph, eph, "=="))                 # 1 = same hydroperiod, 0 = mixed
 
-areadist <- dist(as.numeric(rasy_17yr$Area))
+areadist <- dist(as.numeric(rasy_geocomp$Area))
 
 # Geographic distance --------------------------------------------------------
-distmat17yr <- gcdist(rasy_17yr$Longitude, rasy_17yr$Latitude)
+distmat17yr <- gcdist(rasy_geocomp$Longitude, rasy_geocomp$Latitude)
 
-# Synchrony matrices (rows follow rasy_17yr_dt = master order) ---------------
-cor17yr_xwt4_8 <- synmat(rasy_17yr_dt, times = 2010:2026, method = "ReXWT", tsrange = c(4, 8))
-cor17yr_xwt2_4 <- synmat(rasy_17yr_dt, times = 2010:2026, method = "ReXWT", tsrange = c(2, 4))
-cor17yr_pear   <- synmat(rasy_17yr_dt, times = 2010:2026, method = "pearson")
+# Synchrony matrices (rows follow geo_dat = master order) ---------------
+cor17yr_xwt4_8 <- synmat(geo_dat, times = 2010:2026, method = "ReXWT", tsrange = c(4, 8))
+cor17yr_xwt2_4 <- synmat(geo_dat, times = 2010:2026, method = "ReXWT", tsrange = c(2, 4))
+cor17yr_pear   <- synmat(geo_dat, times = 2010:2026, method = "pearson")
 
 vars <- list(tpi=tpi, elevsd=elevsd, swnorth=swnorth, sweast=sweast, slopeavg=slopeavg,
              dd1_dist=dd1_dist, dd2_dist=dd2_dist, meanabun_dist=meanabun_dist,
@@ -357,8 +311,6 @@ mrmrestab4_8 <- round(do.call(rbind, mrmres4_8), 3)
 mrmrestab2_4 <- round(do.call(rbind, mrmres2_4), 3)
 #mrmrestabcor <- round(do.call(rbind, mrmrescor), 3)
 
-tabs1 <- cbind(mrmrestab2_4, mrmrestab4_8)
-
 tabs1<-cbind(mrmrestab2_4,mrmrestab4_8)
 tabs1
 write.csv(tabs1,'results/mrm_results.csv')
@@ -380,7 +332,7 @@ pairs <- data.frame(
   dd1       = nm(dd1_dist)[lt],
   dd2       = nm(dd2_dist)[lt],
   area      = nm(areadist)[lt],
-  n_eph     = factor(nm(n_eph)[lt]),      # 0/1/2: categorical
+  n_eph     = as.numeric(nm(n_eph)[lt]),      # 0/1/2: categorical
   same_h    = as.numeric(nm(same_h)[lt]),
   east      = nm(east)[lt],
   north     = nm(north)[lt],
@@ -391,11 +343,11 @@ pairs <- data.frame(
   tpi       = nm(tpi)[lt],
   elevsd    = nm(elevsd)[lt]
 )
-stopifnot(nrow(pairs) == choose(length(keep_sites), 2))   # 276 for 24 sites
+stopifnot(nrow(pairs) == choose(length(keep_sites), 2))   
 
 # Responses: Fisher z for Pearson; check ReXWT ranges before transforming
-pairs$sync_pear_z <- atanh(pairs$sync_pear)
-range(pairs$sync_2_4); range(pairs$sync_4_8)
+#pairs$sync_pear_z <- atanh(pairs$sync_pear)
+#range(pairs$sync_2_4); range(pairs$sync_4_8)
 
 # Standardize continuous predictors (comparable coefficients)
 cont <- c("dist", "meanab", "dd1", "dd2", "area",
@@ -450,7 +402,7 @@ mlpe_results <- do.call(rbind, mlpe_res); rownames(mlpe_results) <- NULL
 mlpe_results[order(mlpe_results$response, mlpe_results$p_lrt), ]
 p.adjust(mlpe_results$p_lrt, "fdr")
 
-write.csv(mlpe_results,'results/mlpe_results.csv')
+write.csv(mlpe_results,'results/mlpe_results.csv',row.names = F)
 
 # Test Modularity and Clustering ------------------------------------------
 source('code/geogsync_helperfunctions.R') #clustSignif, mod.in.out, spline_fit
@@ -467,7 +419,7 @@ diag(cor17yr_xwt4_8)<-0
 m<-cluseigen(cor17yr_xwt4_8)
 modularity(cor17yr_xwt4_8,m[[length(m)]],decomp = T) 
 
-rasy.corclust<-clust(dat = rasy_17yr_dt$cdat,
+rasy.corclust<-clust(dat = geo_dat$cdat,
                      times = 2010:2026,
                      coords = data.frame(lon=rasy_17yr$Longitude,
                                          lat=rasy_17yr$Latitude),
@@ -478,32 +430,32 @@ mean(rasy.corclust$adj[rasy.corclust$clusters[[2]]==1,],na.rm=T)
 mean(rasy.corclust$adj[rasy.corclust$clusters[[2]]==2,],na.rm=T)
 plotmap(rasy.corclust)
 
-rasy.xwtclust48<-clust(dat = rasy_17yr_dt,
+rasy.xwtclust48<-clust(dat = geo_dat,
                      times = 2010:2026,
-                     coords = data.frame(lon=rasy_17yr$Longitude,
-                                         lat=rasy_17yr$Latitude),
+                     coords = data.frame(lon=rasy_geocomp$Longitude,
+                                         lat=rasy_geocomp$Latitude),
                      method="ReXWT",
                      tsrange = c(4,8),
                      weighted = T)
 #png('xwt_clusters.png',res=500,height=5,width=5,units="in")
-
+plotmap(rasy.xwtclust48)
 #dev.off()
 
-rasy.xwtclust24<-clust(dat = rasy_17yr_dt,
+rasy.xwtclust24<-clust(dat = geo_dat,
                      times = 2010:2026,
-                     coords = data.frame(lon=rasy_17yr$Longitude,
-                                         lat=rasy_17yr$Latitude),
+                     coords = data.frame(lon=rasy_geocomp$Longitude,
+                                         lat=rasy_geocomp$Latitude),
                      method="ReXWT",
                      tsrange = c(2,4),
                      weighted = T)
 
 png('results/timescale_clust.png',res=600,height=7,width=5,units="in")
-clustmap48<-plotmap_gg(rasy.xwtclust48,spltlvl = 1)+
-  labs(y="Latitude",x="Longitude")+
-  scale_color_manual(values="maroon")
-clustmap24<-plotmap_gg(rasy.xwtclust24,spltlvl = 1)+
-  labs(y="Latitude",x="")+
-  scale_color_manual(values="maroon")
+clustmap48<-plotmap_gg(rasy.xwtclust48)+
+  labs(y="Latitude",x="Longitude")
+  #scale_color_manual(values="maroon")
+clustmap24<-plotmap_gg(rasy.xwtclust24)+
+  labs(y="Latitude",x="")
+  #scale_color_manual(values="maroon")
 cowplot::plot_grid(clustmap24,clustmap48,ncol=1,labels=c("A","B"))
 dev.off()
 
@@ -526,8 +478,8 @@ mean(rasy.xwtclust24$adj[rasy.xwtclust24$clusters[[2]]==1,],na.rm=T) #0.22
 mean(rasy.xwtclust24$adj[rasy.xwtclust24$clusters[[2]]==2,],na.rm=T) #0.43
 
 #run significance testing for modularity against surrogate datasets
-d_rasy<-t(rasy_17yr_dt)
-clustsig.rasy2<-ClustSignif(d_rasy,numreps=1000,burnin=500,tsranges=list(short=c(2,4),long=c(4,8)),clev = 3)
+d_rasy<-t(geo_dat)
+clustsig.rasy<-ClustSignif(d_rasy,numreps=999,burnin=500,tsranges=list(short=c(2,4),long=c(4,8)),clev = 3)
 clustsig.rasy$summary
 
 # clustsigcor.rasy<-ClustSignif(d_rasy,numreps=1000,burnin=500,method="pearson")
@@ -549,69 +501,70 @@ qlong<-ggplot()+
 cowplot::plot_grid(qshort,qlong,ncol=1,labels=LETTERS[1:2])
 dev.off()
 
+#EXTRA Stuff, not run
 #compare clusters and geographic distance for each timescale (NOT INCLUDED IN PAPER)
-distmat17yr<-gcdist(rasy_17yr$Longitude,rasy_17yr$Latitude)
-geog.dist<-distmat17yr[lower.tri(distmat17yr)]
-
-#do spline fits
-splinexwt48.rasy<-spline.fit(geog.dist,rasy.xwtclust48$adj) #4-8 yr timescales
-
-colors=c("red","blue") #blue for in-module, red for out-of-module
-
-rasy.xwtinout48<-mod.in.out(rasy.xwtclust48$clusters[[length(rasy.xwtclust48$clusters)]])
-
-png('crosswavelet_clusters.png',res=600,height=5,width=5,units="in")
-plot(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$emp.spline$y, type="l",# main="Clusters of ReXWT (4-6 yr)",
-     xlab="Distance (km)", xaxt="n",las=1,ylab="Synchrony", ylim=c(-1,1), cex.main=1, lwd=2)
-abline(h=0, col="grey")
-axis(1,at=seq(0,4,0.5))
-#abline(h=mean(lower(clust.mido.st$adj)),col="grey")
-lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$emp.spline$y,lwd=2)
-lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$spline.quantiles[1,], lty=2)
-lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$spline.quantiles[2,], lty=2)
-points(geog.dist, lower(rasy.xwtclust48$adj), pch=20, col=colors[lower(rasy.xwtinout48)],cex=0.8)
-points(4,mean(lower(rasy.xwtclust48$adj*ifelse(rasy.xwtinout48==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
-points(4,mean(lower(rasy.xwtclust48$adj*ifelse(rasy.xwtinout48==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
-#dev.off()
-
-#do spline fits
-splinexwt24.rasy<-spline.fit(geog.dist,rasy.xwtclust24$adj) #4-6 yr timescales
-
-colors=c("red","blue") #blue for in-module, red for out-of-module
-
-rasy.xwtinout24<-mod.in.out(rasy.xwtclust24$clusters[[length(rasy.xwtclust24$clusters)]])
-
-png('crosswavelet_clusters.png',res=600,height=5,width=5,units="in")
-plot(splinexwt24.rasy$emp.spline$x, splinexwt24.rasy$emp.spline$y, type="l",# main="Clusters of ReXWT (4-6 yr)",
-     xlab="Distance (km)", xaxt="n",las=1,ylab="Synchrony", ylim=c(-1,1), cex.main=1, lwd=2)
-abline(h=0, col="grey")
-axis(1,at=seq(0,4,0.5))
-#abline(h=mean(lower(clust.mido.st$adj)),col="grey")
-lines(splinexwt24.rasy$emp.spline$x, splinexwt24.rasy$emp.spline$y,lwd=2)
-lines(splinexwt24.rasy$emp.spline$x, splinexwt24.rasy$spline.quantiles[1,], lty=2)
-lines(splinexwt24.rasy$emp.spline$x, splinexwt24.rasy$spline.quantiles[2,], lty=2)
-points(geog.dist, lower(rasy.xwtclust24$adj), pch=20, col=colors[lower(rasy.xwtinout24)],cex=0.8)
-points(4,mean(lower(rasy.xwtclust24$adj*ifelse(rasy.xwtinout24==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
-points(4,mean(lower(rasy.xwtclust24$adj*ifelse(rasy.xwtinout24==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
-#dev.off()
-
-#using pearman correlation
-splinecor.rasy<-spline.fit(geog.dist,rasy.corclust$adj)
-
-colors=c("red","blue") #blue for in-module, red for out-of-module
-
-rasy.corinout<-mod.in.out(rasy.corclust$clusters[[length(rasy.corclust$clusters)]])
-
-#clusters using corman correlations
-plot(splinecor.rasy$emp.spline$x, splinecor.rasy$emp.spline$y, type="l", main="Clusters of corman Correlation",
-     xlab="Distance (km)", ylab="Synchrony", ylim=c(-0.5,1), cex.main=1, lwd=2)
-abline(h=0, col="grey")
-#abline(h=mean(lower(clust.mido.st$adj)),col="grey")
-lines(splinecor.rasy$emp.spline$x, splinecor.rasy$emp.spline$y,lwd=2)
-lines(splinecor.rasy$emp.spline$x, splinecor.rasy$spline.quantiles[1,], lty=2)
-lines(splinecor.rasy$emp.spline$x, splinecor.rasy$spline.quantiles[2,], lty=2)
-points(geog.dist, lower(rasy.corclust$adj), pch=20, col=colors[lower(rasy.corinout)],cex=0.8)
-points(4,mean(lower(rasy.corclust$adj*ifelse(rasy.corinout==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
-points(4,mean(lower(rasy.corclust$adj*ifelse(rasy.corinout==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
-
-
+# distmat17yr<-gcdist(rasy_17yr$Longitude,rasy_17yr$Latitude)
+# geog.dist<-distmat17yr[lower.tri(distmat17yr)]
+# 
+# #do spline fits
+# splinexwt48.rasy<-spline.fit(geog.dist,rasy.xwtclust48$adj) #4-8 yr timescales
+# 
+# colors=c("red","blue") #blue for in-module, red for out-of-module
+# 
+# rasy.xwtinout48<-mod.in.out(rasy.xwtclust48$clusters[[length(rasy.xwtclust48$clusters)]])
+# 
+# png('crosswavelet_clusters.png',res=600,height=5,width=5,units="in")
+# plot(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$emp.spline$y, type="l",# main="Clusters of ReXWT (4-6 yr)",
+#      xlab="Distance (km)", xaxt="n",las=1,ylab="Synchrony", ylim=c(-1,1), cex.main=1, lwd=2)
+# abline(h=0, col="grey")
+# axis(1,at=seq(0,4,0.5))
+# #abline(h=mean(lower(clust.mido.st$adj)),col="grey")
+# lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$emp.spline$y,lwd=2)
+# lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$spline.quantiles[1,], lty=2)
+# lines(splinexwt48.rasy$emp.spline$x, splinexwt48.rasy$spline.quantiles[2,], lty=2)
+# points(geog.dist, lower(rasy.xwtclust48$adj), pch=20, col=colors[lower(rasy.xwtinout48)],cex=0.8)
+# points(4,mean(lower(rasy.xwtclust48$adj*ifelse(rasy.xwtinout48==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
+# points(4,mean(lower(rasy.xwtclust48$adj*ifelse(rasy.xwtinout48==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
+# #dev.off()
+# 
+# #do spline fits
+# splinexwt24.rasy<-spline.fit(geog.dist,rasy.xwtclust24$adj) #4-6 yr timescales
+# 
+# colors=c("red","blue") #blue for in-module, red for out-of-module
+# 
+# rasy.xwtinout24<-mod.in.out(rasy.xwtclust24$clusters[[length(rasy.xwtclust24$clusters)]])
+# 
+# png('crosswavelet_clusters.png',res=600,height=5,width=5,units="in")
+# plot(splinexwt24.rasy$emp.spline$x, splinexwt24.rasy$emp.spline$y, type="l",# main="Clusters of ReXWT (4-6 yr)",
+#      xlab="Distance (km)", xaxt="n",las=1,ylab="Synchrony", ylim=c(-1,1), cex.main=1, lwd=2)
+# abline(h=0, col="grey")
+# axis(1,at=seq(0,4,0.5))
+# #abline(h=mean(lower(clust.mido.st$adj)),col="grey")
+# lines(splinexwt24.rasy$emp.spline$x, splinexwt24.rasy$emp.spline$y,lwd=2)
+# lines(splinexwt24.rasy$emp.spline$x, splinexwt24.rasy$spline.quantiles[1,], lty=2)
+# lines(splinexwt24.rasy$emp.spline$x, splinexwt24.rasy$spline.quantiles[2,], lty=2)
+# points(geog.dist, lower(rasy.xwtclust24$adj), pch=20, col=colors[lower(rasy.xwtinout24)],cex=0.8)
+# points(4,mean(lower(rasy.xwtclust24$adj*ifelse(rasy.xwtinout24==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
+# points(4,mean(lower(rasy.xwtclust24$adj*ifelse(rasy.xwtinout24==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
+# #dev.off()
+# 
+# #using pearman correlation
+# splinecor.rasy<-spline.fit(geog.dist,rasy.corclust$adj)
+# 
+# colors=c("red","blue") #blue for in-module, red for out-of-module
+# 
+# rasy.corinout<-mod.in.out(rasy.corclust$clusters[[length(rasy.corclust$clusters)]])
+# 
+# #clusters using corman correlations
+# plot(splinecor.rasy$emp.spline$x, splinecor.rasy$emp.spline$y, type="l", main="Clusters of corman Correlation",
+#      xlab="Distance (km)", ylab="Synchrony", ylim=c(-0.5,1), cex.main=1, lwd=2)
+# abline(h=0, col="grey")
+# #abline(h=mean(lower(clust.mido.st$adj)),col="grey")
+# lines(splinecor.rasy$emp.spline$x, splinecor.rasy$emp.spline$y,lwd=2)
+# lines(splinecor.rasy$emp.spline$x, splinecor.rasy$spline.quantiles[1,], lty=2)
+# lines(splinecor.rasy$emp.spline$x, splinecor.rasy$spline.quantiles[2,], lty=2)
+# points(geog.dist, lower(rasy.corclust$adj), pch=20, col=colors[lower(rasy.corinout)],cex=0.8)
+# points(4,mean(lower(rasy.corclust$adj*ifelse(rasy.corinout==2,1,NA)),na.rm=T),col="blue",pch=18,cex=2)
+# points(4,mean(lower(rasy.corclust$adj*ifelse(rasy.corinout==1,1,NA)),na.rm=T),col="red",pch=18,cex=2)
+# 
+# 

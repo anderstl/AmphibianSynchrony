@@ -6,13 +6,7 @@ rasy<-merge(rasy,pond_info,by="pondname")
 
 #replace 2014 with time series median due to shit surveys that year
 rasy<-rasy %>%
-  rowwise() %>%
-  mutate(X2014 = if_else(
-    is.na(X2014),
-    X2014,
-    as.integer(median(c_across(X2006:X2026), na.rm = TRUE))
-  )) %>%
-  ungroup()
+  mutate(X2014 = NA)
 
 #Convert to long format
 rasy_long<-rasy%>%

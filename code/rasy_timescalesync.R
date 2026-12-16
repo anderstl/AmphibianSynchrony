@@ -29,9 +29,8 @@ rasy$X2014 <- NA_integer_        # late survey: treat 2014 as missing for every 
 source("code/sync_data_assessment.R")
 rasy.wide <- rasy %>% select(pondname, X2006:X2026)
 m <- prep_wide(rasy.wide, site_col = "pondname")
-# ... diagnostics as before, using the SAME rules below ...
 
-rules <- list(min_complete = 0.8, max_zero_prop = 0.5, min_nonzero = 8)   # one rule set
+rules <- list(min_complete = 0.9, max_zero_prop = 0.5, min_nonzero = 8)   # one rule set
 start <- 2006; end <- 2026
 sel <- do.call(window_sites, c(list(m, start, end), rules))
 keep_sites <- rownames(sel); keep_years <- start:end
@@ -51,22 +50,22 @@ rasy_dt  <- cleandat(rasy_mat, clev = 5, times = keep_years)  # wavelets: comple
 ts_dat <- rasy_dt$cdat
 rownames(ts_dat) <- rasy_comp$pondname
 
-#plot time series
-eggs_use <- rasy|>
-  select(pondname,X2006:X2026)|>
-  pivot_longer(X2006:X2026,names_to="Year",values_to="Count")|>
-  mutate(Year=as.numeric(sub('X', '', Year))) |>
-  filter(as.character(pondname) %in% keep_sites,
-         Year >= start, Year <= end)
-ts_plot<-eggs_use%>%
-  ggplot(aes(Year,Count,color=pondname))+
-  geom_point(show.legend = F)+
-  geom_line(aes(color=pondname),show.legend = F)+
-  labs(y="Number of Egg Masses",subtitle="Complete Time Series")+
-  theme_classic()+
-  theme(axis.text=element_text(size=14),axis.title=element_text(size=17))+
-  scale_x_continuous(breaks=seq(2006,2026,1),labels=c("2006",rep("",3),"2010",rep("",3),"2014",rep("",3),"2018",rep("",3),"2022",rep("",3),"2026"))
-ts_plot
+# #plot complete time series
+# eggs_use <- rasy|>
+#   select(pondname,X2006:X2026)|>
+#   pivot_longer(X2006:X2026,names_to="Year",values_to="Count")|>
+#   mutate(Year=as.numeric(sub('X', '', Year))) |>
+#   filter(as.character(pondname) %in% keep_sites,
+#          Year >= start, Year <= end)
+# ts_plot<-eggs_use%>%
+#   ggplot(aes(Year,Count,color=pondname))+
+#   geom_point(show.legend = F)+
+#   geom_line(aes(color=pondname),show.legend = F)+
+#   labs(y="Number of Egg Masses",subtitle="Complete Time Series")+
+#   theme_classic()+
+#   theme(axis.text=element_text(size=14),axis.title=element_text(size=17))+
+#   scale_x_continuous(breaks=seq(2006,2026,1),labels=c("2006",rep("",3),"2010",rep("",3),"2014",rep("",3),"2018",rep("",3),"2022",rep("",3),"2026"))
+# ts_plot
 
 #best option is 21 years for 21 sites (2001-2026)
 
@@ -403,7 +402,7 @@ res16<-coh(dat1=ensowinlag2$cdat,dat2=ts_dat,times=keep_years,
 res16<-bandtest(res16,c(2,4)) 
 res16<-bandtest(res16,c(4,8))
 get_bandp(res16)
-plotphase(res16)
+
 #phasemean(res = res16,tsrange=c(4,8))
 
 pdsi_avg<-readRDS('data/pdsi_avg.rds')
@@ -450,7 +449,7 @@ get_bandp(res17b)
 #combine results into table
 tab2<-bind_rows(res1p,res2p,res5p,res6p,res7p,res14p,res17p)
 tab2$Timescale<-rep(c("Short (2-4 yr)","Long (4-8 yr)"),7)
-tab2$Period<-c(rep("Breeding",4),rep("Winter",10))
+tab2$Period<-c(rep("Breeding",4),rep("Winter",8),rep("Summer",2))
 tab2$Variable<-c(rep("Tmean",2),rep("Prcp",2),rep("FT Cycles",2),rep("FDD",2),rep("Tmean",2),rep("ENSO",2),rep("PDSI",2))
 tab2<-tab2%>%
   select(Variable,Period,Timescale,p_val,mn_phs)%>%
@@ -459,40 +458,6 @@ tab2<-tab2%>%
          
 tab2
 write.csv(tab2,'results/tab2.csv',row.names=F)
-
-#coherence with breeding conditions of the current year and 2 years prior
-summer_wx<-readRDS('data/summerwx_gridmet.rds')
-mo_wx<-summer_wx%>%
-  filter(breed_year%in%keep_years & site=="mo")
-
-breedlist <- lapply(mo_wx, function(x) {
-  matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE)
-})
-
-#tmean
-breedtmean<-cleandat(breedlist$tmean,clev=5,times=keep_years)
-plotmag(wt(breedtmean$cdat[1,],times = keep_years))
-
-res1<-coh(dat1=breedtmean$cdat,dat2=ts_dat,times=keep_years,
-          norm="powall",
-          sigmethod="fast",
-          nrand=10000,
-          f0=1)
-
-res1<-bandtest(res1,c(2,4))
-res1<-bandtest(res1,c(4,8))
-res1p<-get_bandp(res1)
-
-#precip
-breedprcp<-cleandat(breedlist$rain_total,clev=5,times=keep_years)
-plotmag(wt(breedprcp$cdat[1,],times = keep_years))
-
-res2<-coh(dat1=breedprcp$cdat,dat2=ts_dat,times=keep_years,
-          norm="powall",
-          sigmethod="fast",
-          nrand=10000,
-          f0=1)
-
 
 #plot coherences- should look at dashed line in comparison to black lines
 source('code/coherence_plot.R')
