@@ -13,57 +13,43 @@ pond_info <- read.csv("data/pond_attributes.csv",na.strings=c(""))
 rasy<-merge(rasy,pond_info,by="pondname")
 
 #Data Cleaning
+#combine very small ponds next to (within 10 m) of a nearby pond? Not implemented currently
+# sum_or_na <- function(x) if (all(is.na(x))) NA_real_ else sum(x, na.rm = TRUE)
+# 
+# rasy <- rasy %>%
+#   mutate(pondname = recode(pondname,
+#                            "TrashbyP2"           = "Pond-2",
+#                            "Tire Rut by P4"      = "Pond-4",
+#                            "P-1 Kiddie Far Edge" = "Pond-1")) %>%
+#   group_by(pondname,Hydroperiod) %>%
+#   summarise(across(X2006:X2026, sum_or_na), .groups = "drop")
 
-#replace 2014 with time series median due to shit surveys that year
-rasy<-rasy %>%
-  rowwise() %>%
-  mutate(X2014 = if_else(
-    is.na(X2014),
-    X2014,
-    as.integer(median(c_across(X2006:X2026), na.rm = TRUE))
-  )) %>%
-  ungroup()
+rasy$X2014 <- NA_integer_        # late survey: treat 2014 as missing for every pond
 
-# Assess data completeness ------------------------------------------------
-
-#assess missing values and 0 inflation
 source("code/sync_data_assessment.R")
-rasy.wide<-rasy%>%
-  select(pondname,X2006:X2026)
+rasy.wide <- rasy %>% select(pondname, X2006:X2026)
 m <- prep_wide(rasy.wide, site_col = "pondname")
+# ... diagnostics as before, using the SAME rules below ...
 
-site_summary(m)            # per-site years, gaps, completeness, zeros
-year_summary(m)            # per-year sites surveyed, zeros
-sites_by_years(m)          # sites with >= X years (any vs consecutive)
-
-# zero inflation: first look, then choose a cutoff
-zero_summary(m)
-plot_zeros(m, cutoffs = c(0.25, 0.5))
-compare_zero_tolerance(m, cutoffs = c(0.25, 0.5, 0.75, 1), min_len = 10)
-
-# imputation tolerance (default is 90% complete)
-compare_missing_tolerance(m, completeness = c(1, 0.9), min_len = 10)
-
-# main trade-off with chosen rules
-tr <- window_tradeoff(m, min_len = 10, min_complete = 0.9, max_zero_prop = 0.5)
-tr[tr$pareto, ]
-plot_tradeoff(tr)
-
-# chosen option, e.g. 17 years (use the SAME rules throughout):
-best <- tr[tr$n_years == 21, ]
-plot_coverage(m, best$start, best$end, min_complete = 0.9, max_zero_prop = 0.5)
-dat_use <- window_sites(m, best$start, best$end, min_complete = 0.9,
-                        max_zero_prop = 0.5)
-attr(dat_use, "site_stats")       # NAs and zeros per site in the window
-attr(dat_use, "n_NA_remaining")   # values to impute
-
-rules <- list(min_complete = 0.9, max_zero_prop = 0.5, min_nonzero = 8)
-start <- 2006; end <- 2026          # your chosen window
-
+rules <- list(min_complete = 0.8, max_zero_prop = 0.5, min_nonzero = 8)   # one rule set
+start <- 2006; end <- 2026
 sel <- do.call(window_sites, c(list(m, start, end), rules))
+keep_sites <- rownames(sel); keep_years <- start:end
+obs_mask <- !is.na(as.matrix(sel))                     # TRUE = real count
 
-keep_sites <- rownames(sel)
-keep_years <- start:end
+rasy_comp <- sel %>%
+  as.data.frame() %>%
+  mutate(row_mean = round(rowMeans(select(., `2006`:`2026`), na.rm = TRUE)),  # observed years only
+         across(`2006`:`2026`, ~ coalesce(., row_mean))) %>%
+  mutate(pondname = row.names(sel)) %>%
+  left_join(rasy %>% select(pondname, Latitude, Longitude,Hydroperiod), by = "pondname")
+stopifnot(nrow(rasy_comp) == nrow(sel), !anyNA(rasy_comp$Latitude))       # no duplicates, all matched
+
+rasy_mat <- rasy_comp %>% select(`2006`:`2026`) %>% as.matrix()
+rasy_dt  <- cleandat(rasy_mat, clev = 5, times = keep_years)  # wavelets: complete series
+
+ts_dat <- rasy_dt$cdat
+rownames(ts_dat) <- rasy_comp$pondname
 
 #plot time series
 eggs_use <- rasy|>
@@ -84,29 +70,13 @@ ts_plot
 
 #best option is 21 years for 21 sites (2001-2026)
 
-rasy_comp <- sel %>%
-  as.data.frame()%>%
-  mutate(row_mean = round(rowMeans(select(., `2006`:`2026`), na.rm = TRUE),0),
-         across(`2006`:`2026`, ~ coalesce(., row_mean)))%>%
-  mutate(pondname=row.names(sel))%>%
-  left_join(rasy%>%select(pondname,Latitude,Longitude,Hydroperiod),by="pondname")%>%
-  select(!row_mean)
-
-rasy_compmat<-rasy_comp%>%
-  select(`2006`:`2026`)%>%
-  as.matrix()
-#21 sites for 21 years which drops zero inflated ponds
-
-#standardize data sets using Box-Cox transformation
-rasy_dt<-cleandat(as.matrix(rasy_compmat),clev=5,times=keep_years)
-
 #wavelet phasor mean fields- phase synchrony 
-png('results/mo_wpmf.png',res=500,height=4,width=5,units="in")
+#png('results/mo_wpmf.png',res=500,height=4,width=5,units="in")
 
 #load custom plotting code
 source('code/wmf_plotting.R')
 
-rasy.wpmf<-wpmf(rasy_dt$cdat,times=keep_years,sigmethod = "quick")
+rasy.wpmf<-wpmf(ts_dat,times=keep_years,sigmethod = "quick")
 
 #plotmag(rasy.wpmf,sigthresh = 0.99,las=1,title="all")
 mo_wpmf<-plotwmf_gg(rasy.wpmf,sigthresh = 0.99)+
@@ -114,19 +84,19 @@ mo_wpmf<-plotwmf_gg(rasy.wpmf,sigthresh = 0.99)+
   scale_x_continuous(breaks=seq(2006,2026,2),labels=c(2006,"",2010,"",2014,"",2018,"",2022,"",2026))+
   theme(axis.text=element_text(size=12),axis.title=element_text(size=14))
 mo_wpmf
-dev.off()
+#dev.off()
 
 #wavelet mean fields
-rasy.wmf<-wmf(rasy_dt$cdat,times=keep_years)
+rasy.wmf<-wmf(ts_dat,times=keep_years)
 
-png('rasy_wmf.png',res=500,height=4,width=5,units="in")
+#png('rasy_wmf.png',res=500,height=4,width=5,units="in")
 #plotmag(rasy.wmf,title="all")
 mo_wmf<-plotwmf_gg(rasy.wmf)+
   labs(x="Year")+
   scale_x_continuous(breaks=seq(2006,2026,2),labels=c(2006,"",2010,"",2014,"",2018,"",2022,"",2026))+
   theme(axis.text=element_text(size=12),axis.title=element_text(size=14))
 mo_wmf
-dev.off()
+#dev.off()
 
 png('results/Fig3_wavs.png',res=600,width=4,height=7,units="in")
 cowplot::plot_grid(mo_wpmf,mo_wmf,labels=c("A","B"),ncol=1)
@@ -136,10 +106,10 @@ dev.off()
 #convert to matrix
 rasy_ephmat <- rasy_comp %>%
   filter(Hydroperiod=="ephem")%>%
-  select(-c(pondname,Latitude,Longitude,Hydroperiod))
+  select(-c(pondname,Latitude,Longitude,Hydroperiod,row_mean))
 rasy_permmat <- rasy_comp %>%
   filter(Hydroperiod=="perm")%>%
-  select(-c(pondname,Latitude,Longitude,Hydroperiod))
+  select(-c(pondname,Latitude,Longitude,Hydroperiod,row_mean))
 #standardize data sets using Box-Cox transformation
 rasy_ephdt<-cleandat(as.matrix(rasy_ephmat),clev=5,times=keep_years)
 rasy_permdt<-cleandat(as.matrix(rasy_permmat),clev=5,times=keep_years)
@@ -174,8 +144,6 @@ png('results/figS5_hydro.png',res=600,units="in",height=7,width=9)
 cowplot::plot_grid(mo_ephwpmf,mo_permwpmf,mo_ephwmf,mo_permwmf,labels=LETTERS[1:4])
 dev.off()
 
-
-
 # Coherence Testing -------------------------------------------------------
 
 #to get lag: delay = phase / 2π × period
@@ -183,29 +151,6 @@ dev.off()
 #load 2-yr lagged climate and weather values
 #turn into a list of repeated entry matrices
 #allwx_lag2<-readRDS('data/allwx_lag2.rds') #daymet data- currently missing most recent year
-
-#coherence with breeding conditions of the current year and 2 years prior
-summer_wx<-readRDS('data/summerwx_gridmet.rds')
-mo_wx<-summer_wx%>%
-  filter(breed_year%in%keep_years & site=="mo")
-
-summerlist <- lapply(mo_wx, function(x) {
-  matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE)
-})
-
-#tmean
-summerrain<-cleandat(summerlist$rain_total2,clev=5,times=keep_years)
-plotmag(wt(summerrain$cdat[1,],times = keep_years))
-
-res1<-coh(dat1=summerrain$cdat,dat2=rasy_dt$cdat,times=keep_years,
-          norm="powall",
-          sigmethod="fast",
-          nrand=10000,
-          f0=1)
-
-res1<-bandtest(res1,c(2,4))
-res1<-bandtest(res1,c(4,8))
-res1p<-get_bandp(res1)
 
 #coherence with breeding conditions of the current year and 2 years prior
 breed_wx<-readRDS('data/breedingwx_gridmet.rds')
@@ -220,7 +165,7 @@ breedlist <- lapply(mo_wx, function(x) {
 breedtmean<-cleandat(breedlist$tmean,clev=5,times=keep_years)
 plotmag(wt(breedtmean$cdat[1,],times = keep_years))
 
-res1<-coh(dat1=breedtmean$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res1<-coh(dat1=breedtmean$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -234,7 +179,7 @@ res1p<-get_bandp(res1)
 breedprcp<-cleandat(breedlist$rain_total,clev=5,times=keep_years)
 plotmag(wt(breedprcp$cdat[1,],times = keep_years))
 
-res2<-coh(dat1=breedprcp$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res2<-coh(dat1=breedprcp$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -249,7 +194,7 @@ breedtmean2<-cleandat(breedlist$tmean2,clev=5,times=keep_years)
 plotmag(wt(breedtmean2$cdat[1,],times = keep_years))
 
 #tmean lag 2
-res3<-coh(dat1=breedtmean2$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res3<-coh(dat1=breedtmean2$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -263,7 +208,7 @@ get_bandp(res3)
 breedprcp2<-cleandat(breedlist$rain_total2,clev=5,times=keep_years)
 plotmag(wt(breedprcp2$cdat[1,],times = keep_years))
 
-res4<-coh(dat1=breedprcp2$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res4<-coh(dat1=breedprcp2$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -286,7 +231,7 @@ winterlist <- lapply(mowinter_wx, function(x) {
 ftcycles<-cleandat(winterlist$ft_cycles,clev=5,times=keep_years)
 plotmag(wt(ftcycles$cdat[1,],times = keep_years))
 
-res5<-coh(dat1=ftcycles$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res5<-coh(dat1=ftcycles$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -300,7 +245,7 @@ res5p<-get_bandp(res5)
 fdd<-cleandat(winterlist$fdd,clev=5,times=keep_years)
 plotmag(wt(fdd$cdat[1,],times = keep_years))
 
-res6<-coh(dat1=fdd$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res6<-coh(dat1=fdd$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -314,7 +259,7 @@ res6p<-get_bandp(res6)
 tmean_djf<-cleandat(winterlist$tmean_djf,clev=5,times=keep_years)
 plotmag(wt(tmean_djf$cdat[1,],times = keep_years))
 
-res7<-coh(dat1=tmean_djf$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res7<-coh(dat1=tmean_djf$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -328,7 +273,7 @@ res7p<-get_bandp(res7)
 ftcycles1<-cleandat(winterlist$ft_cycles1,clev=5,times=keep_years)
 plotmag(wt(ftcycles1$cdat[1,],times = keep_years))
 
-res8<-coh(dat1=ftcycles1$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res8<-coh(dat1=ftcycles1$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -342,7 +287,7 @@ get_bandp(res8)
 fdd1<-cleandat(winterlist$fdd1,clev=5,times=keep_years)
 plotmag(wt(fdd1$cdat[1,],times = keep_years))
 
-res9<-coh(dat1=fdd1$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res9<-coh(dat1=fdd1$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -356,7 +301,7 @@ get_bandp(res9)
 tmean_djf1<-cleandat(winterlist$tmean1,clev=5,times=keep_years)
 plotmag(wt(tmean_djf1$cdat[1,],times = keep_years))
 
-res10<-coh(dat1=tmean_djf1$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res10<-coh(dat1=tmean_djf1$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -370,7 +315,7 @@ get_bandp(res10)
 ftcycles2<-cleandat(winterlist$ft_cycles2,clev=5,times=keep_years)
 plotmag(wt(ftcycles2$cdat[1,],times = keep_years))
 
-res11<-coh(dat1=ftcycles2$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res11<-coh(dat1=ftcycles2$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -384,7 +329,7 @@ get_bandp(res11)
 fdd2<-cleandat(winterlist$fdd2,clev=5,times=keep_years)
 plotmag(wt(fdd2$cdat[1,],times = keep_years))
 
-res12<-coh(dat1=fdd2$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res12<-coh(dat1=fdd2$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -398,7 +343,7 @@ get_bandp(res12)
 tmean_djf2<-cleandat(winterlist$tmean2,clev=5,times=keep_years)
 plotmag(wt(tmean_djf2$cdat[1,],times = keep_years))
 
-res13<-coh(dat1=tmean_djf2$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res13<-coh(dat1=tmean_djf2$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -420,7 +365,7 @@ climlist <- lapply(moclim, function(x) {
 ensowin<-cleandat(climlist$winenso_avg,clev=5,times=keep_years)
 plotmag(wt(ensowin$cdat[1,],times = keep_years)) 
 
-res14<-coh(dat1=ensowin$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res14<-coh(dat1=ensowin$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -431,10 +376,10 @@ res14p<-get_bandp(res14)
 -2.55/(2*pi)*8
 plotphase(res14)
 
-ensowinlagres14pensowinlag1<-cleandat(climlist$winenso_lag1,clev=5,times=keep_years)
+ensowinlag1<-cleandat(climlist$winenso_lag1,clev=5,times=keep_years)
 plotmag(wt(ensowinlag1$cdat[1,],times = keep_years)) 
 
-res15<-coh(dat1=ensowinlag1$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res15<-coh(dat1=ensowinlag1$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -449,7 +394,7 @@ plotphase(res15)
 ensowinlag2<-cleandat(climlist$winenso_lag2,clev=5,times=keep_years)
 plotmag(wt(ensowinlag2$cdat[1,],times = keep_years)) 
 
-res16<-coh(dat1=ensowinlag2$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res16<-coh(dat1=ensowinlag2$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -471,7 +416,7 @@ pdsi_list <- lapply(mopdsi, function(x) {
 mopdsi_lag2<-cleandat(pdsi_list$pdsi_lag2,clev=5,times=keep_years)
 plotmag(wt(mopdsi_lag2$cdat[1,],times = keep_years)) 
 
-res17<-coh(dat1=mopdsi_lag2$cdat,dat2=rasy_dt$cdat,times=keep_years,
+res17<-coh(dat1=mopdsi_lag2$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
          sigmethod="fast",
          nrand=10000,
@@ -514,6 +459,40 @@ tab2<-tab2%>%
          
 tab2
 write.csv(tab2,'results/tab2.csv',row.names=F)
+
+#coherence with breeding conditions of the current year and 2 years prior
+summer_wx<-readRDS('data/summerwx_gridmet.rds')
+mo_wx<-summer_wx%>%
+  filter(breed_year%in%keep_years & site=="mo")
+
+breedlist <- lapply(mo_wx, function(x) {
+  matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE)
+})
+
+#tmean
+breedtmean<-cleandat(breedlist$tmean,clev=5,times=keep_years)
+plotmag(wt(breedtmean$cdat[1,],times = keep_years))
+
+res1<-coh(dat1=breedtmean$cdat,dat2=ts_dat,times=keep_years,
+          norm="powall",
+          sigmethod="fast",
+          nrand=10000,
+          f0=1)
+
+res1<-bandtest(res1,c(2,4))
+res1<-bandtest(res1,c(4,8))
+res1p<-get_bandp(res1)
+
+#precip
+breedprcp<-cleandat(breedlist$rain_total,clev=5,times=keep_years)
+plotmag(wt(breedprcp$cdat[1,],times = keep_years))
+
+res2<-coh(dat1=breedprcp$cdat,dat2=ts_dat,times=keep_years,
+          norm="powall",
+          sigmethod="fast",
+          nrand=10000,
+          f0=1)
+
 
 #plot coherences- should look at dashed line in comparison to black lines
 source('code/coherence_plot.R')

@@ -73,7 +73,7 @@ pdsi <- pdsi %>%
   )
 head(pdsi)
 
-#extract areas that have long-term data
+#extract areas that have long-term data (need to look up vt and other ct)
 pdsi_long<-pdsi%>%
   filter(state_div%in%c("2302","3005","3701","3310","0602"))%>%
   select(CODE,state_div,year,JAN,FEB,MAR,APR,MAY,JUN,JUL,AUG,SEP,OCT,NOV,DEC)%>%
@@ -87,6 +87,18 @@ pdsi_avg<-pdsi_long%>%
   summarise(avg_pdsi=mean(PDSI,na.rm=T))
 
 pdsi_avg <- pdsi_avg %>%
+  group_by(state_div) %>%
+  arrange(year, .by_group = TRUE) %>%
+  mutate(pdsi_lag2 = lag(avg_pdsi, n = 2),
+         pdsi_lag1 = lag(avg_pdsi, n = 1))%>%
+  filter(year>=1988)
+
+pdsi_summer<-pdsi_long%>%
+  filter(MonthNum%in%c(6:8) & PDSI>=-4)%>%
+  group_by(year,state_div)%>%
+  summarise(avg_pdsi=mean(PDSI,na.rm=T))
+
+pdsi_summer <- pdsi_summer %>%
   group_by(state_div) %>%
   arrange(year, .by_group = TRUE) %>%
   mutate(pdsi_lag2 = lag(avg_pdsi, n = 2),
