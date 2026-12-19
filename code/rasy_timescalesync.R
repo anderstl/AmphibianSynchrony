@@ -151,6 +151,15 @@ dev.off()
 #turn into a list of repeated entry matrices
 #allwx_lag2<-readRDS('data/allwx_lag2.rds') #daymet data- currently missing most recent year
 
+#set significance method testing and surrogate numbers
+sigmeth="fftsurrog1"
+nsurr = 9999
+short=c(2,3)
+long=c(4,6)
+
+#set initial time
+t0<-Sys.time()
+
 #coherence with breeding conditions of the current year and 2 years prior
 breed_wx<-readRDS('data/breedingwx_gridmet.rds')
 mo_wx<-breed_wx%>%
@@ -160,19 +169,21 @@ breedlist <- lapply(mo_wx, function(x) {
   matrix(x, nrow = length(keep_sites), ncol = length(keep_years), byrow = TRUE)
 })
 
+
 #tmean
 breedtmean<-cleandat(breedlist$tmean,clev=5,times=keep_years)
 plotmag(wt(breedtmean$cdat[1,],times = keep_years))
 
 res1<-coh(dat1=breedtmean$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
-         sigmethod="fast",
-         nrand=10000,
+         sigmethod=sigmeth,
+         nrand=nsurr,
          f0=1)
 
-res1<-bandtest(res1,c(2,4))
-res1<-bandtest(res1,c(4,8))
-res1p<-get_bandp(res1)
+res1<-bandtest(res1,short)
+res1<-bandtest(res1,long)
+res1p<-get_bandp(res1);res1p
+1.76/(2*pi)
 
 #precip
 breedprcp<-cleandat(breedlist$rain_total,clev=5,times=keep_years)
@@ -180,12 +191,12 @@ plotmag(wt(breedprcp$cdat[1,],times = keep_years))
 
 res2<-coh(dat1=breedprcp$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
-         sigmethod="fast",
-         nrand=10000,
+         sigmethod=sigmeth,
+         nrand=nsurr,
          f0=1)
 
-res2<-bandtest(res2,c(2,4))  
-res2<-bandtest(res2,c(4,8))
+res2<-bandtest(res2,short)  
+res2<-bandtest(res2,long)
 res2p<-get_bandp(res2)
 
 #coherence with breeding conditions 2 years prior
@@ -193,30 +204,30 @@ breedtmean2<-cleandat(breedlist$tmean2,clev=5,times=keep_years)
 plotmag(wt(breedtmean2$cdat[1,],times = keep_years))
 
 #tmean lag 2
-res3<-coh(dat1=breedtmean2$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res3<-bandtest(res3,c(2,4))
-res3<-bandtest(res3,c(4,8))
-get_bandp(res3)
-
-#precip
-breedprcp2<-cleandat(breedlist$rain_total2,clev=5,times=keep_years)
-plotmag(wt(breedprcp2$cdat[1,],times = keep_years))
-
-res4<-coh(dat1=breedprcp2$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res4<-bandtest(res4,c(2,4))  
-res4<-bandtest(res4,c(4,8))
-get_bandp(res4)
-
+# res3<-coh(dat1=breedtmean2$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res3<-bandtest(res3,short)
+# res3<-bandtest(res3,long)
+# get_bandp(res3)
+# 
+# #precip
+# breedprcp2<-cleandat(breedlist$rain_total2,clev=5,times=keep_years)
+# plotmag(wt(breedprcp2$cdat[1,],times = keep_years))
+# 
+# res4<-coh(dat1=breedprcp2$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res4<-bandtest(res4,short)  
+# res4<-bandtest(res4,long)
+# get_bandp(res4)
+# 
 #coherence with winter conditions
 winter_wx<-readRDS('data/winterwx_gridmet.rds')
 mowinter_wx<-winter_wx%>%
@@ -232,12 +243,12 @@ plotmag(wt(ftcycles$cdat[1,],times = keep_years))
 
 res5<-coh(dat1=ftcycles$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
-         sigmethod="fast",
-         nrand=10000,
+         sigmethod=sigmeth,
+         nrand=nsurr,
          f0=1)
 
-res5<-bandtest(res5,c(2,4)) 
-res5<-bandtest(res5,c(4,8))
+res5<-bandtest(res5,short) 
+res5<-bandtest(res5,long)
 res5p<-get_bandp(res5) 
 
 #freezing degree days
@@ -246,12 +257,12 @@ plotmag(wt(fdd$cdat[1,],times = keep_years))
 
 res6<-coh(dat1=fdd$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
-         sigmethod="fast",
-         nrand=10000,
+         sigmethod=sigmeth,
+         nrand=nsurr,
          f0=1)
 
-res6<-bandtest(res6,c(2,4)) 
-res6<-bandtest(res6,c(4,8))
+res6<-bandtest(res6,short) 
+res6<-bandtest(res6,long)
 res6p<-get_bandp(res6) 
 
 #mean winter temp
@@ -260,97 +271,97 @@ plotmag(wt(tmean_djf$cdat[1,],times = keep_years))
 
 res7<-coh(dat1=tmean_djf$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
-         sigmethod="fast",
-         nrand=10000,
+         sigmethod=sigmeth,
+         nrand=nsurr,
          f0=1)
 
-res7<-bandtest(res7,c(2,4)) 
-res7<-bandtest(res7,c(4,8))
+res7<-bandtest(res7,short) 
+res7<-bandtest(res7,long)
 res7p<-get_bandp(res7) 
 
-#freeze thaw cycles 1 year lag
-ftcycles1<-cleandat(winterlist$ft_cycles1,clev=5,times=keep_years)
-plotmag(wt(ftcycles1$cdat[1,],times = keep_years))
-
-res8<-coh(dat1=ftcycles1$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res8<-bandtest(res8,c(2,4)) 
-res8<-bandtest(res8,c(4,8))
-get_bandp(res8) 
-
-#freezing degree days 1 year lag
-fdd1<-cleandat(winterlist$fdd1,clev=5,times=keep_years)
-plotmag(wt(fdd1$cdat[1,],times = keep_years))
-
-res9<-coh(dat1=fdd1$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res9<-bandtest(res9,c(2,4)) 
-res9<-bandtest(res9,c(4,8))
-get_bandp(res9) 
-
-#mean winter temp 1 year lag
-tmean_djf1<-cleandat(winterlist$tmean1,clev=5,times=keep_years)
-plotmag(wt(tmean_djf1$cdat[1,],times = keep_years))
-
-res10<-coh(dat1=tmean_djf1$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res10<-bandtest(res10,c(2,4)) 
-res10<-bandtest(res10,c(4,8))
-get_bandp(res10) 
-
-#freeze thaw cycles 1 year lag
-ftcycles2<-cleandat(winterlist$ft_cycles2,clev=5,times=keep_years)
-plotmag(wt(ftcycles2$cdat[1,],times = keep_years))
-
-res11<-coh(dat1=ftcycles2$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res11<-bandtest(res11,c(2,4)) 
-res11<-bandtest(res11,c(4,8))
-get_bandp(res11) 
-
-#freezing degree days 1 year lag
-fdd2<-cleandat(winterlist$fdd2,clev=5,times=keep_years)
-plotmag(wt(fdd2$cdat[1,],times = keep_years))
-
-res12<-coh(dat1=fdd2$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res12<-bandtest(res12,c(2,4)) 
-res12<-bandtest(res12,c(4,8))
-get_bandp(res12) 
-
-#mean winter temp 2 year lag
-tmean_djf2<-cleandat(winterlist$tmean2,clev=5,times=keep_years)
-plotmag(wt(tmean_djf2$cdat[1,],times = keep_years))
-
-res13<-coh(dat1=tmean_djf2$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res13<-bandtest(res13,c(2,4)) 
-res13<-bandtest(res13,c(4,8))
-get_bandp(res13) 
+# #freeze thaw cycles 1 year lag
+# ftcycles1<-cleandat(winterlist$ft_cycles1,clev=5,times=keep_years)
+# plotmag(wt(ftcycles1$cdat[1,],times = keep_years))
+# 
+# res8<-coh(dat1=ftcycles1$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res8<-bandtest(res8,short) 
+# res8<-bandtest(res8,long)
+# get_bandp(res8) 
+# 
+# #freezing degree days 1 year lag
+# fdd1<-cleandat(winterlist$fdd1,clev=5,times=keep_years)
+# plotmag(wt(fdd1$cdat[1,],times = keep_years))
+# 
+# res9<-coh(dat1=fdd1$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res9<-bandtest(res9,short) 
+# res9<-bandtest(res9,long)
+# get_bandp(res9) 
+# 
+# #mean winter temp 1 year lag
+# tmean_djf1<-cleandat(winterlist$tmean1,clev=5,times=keep_years)
+# plotmag(wt(tmean_djf1$cdat[1,],times = keep_years))
+# 
+# res10<-coh(dat1=tmean_djf1$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res10<-bandtest(res10,short) 
+# res10<-bandtest(res10,long)
+# get_bandp(res10) 
+# 
+# #freeze thaw cycles 1 year lag
+# ftcycles2<-cleandat(winterlist$ft_cycles2,clev=5,times=keep_years)
+# plotmag(wt(ftcycles2$cdat[1,],times = keep_years))
+# 
+# res11<-coh(dat1=ftcycles2$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res11<-bandtest(res11,short) 
+# res11<-bandtest(res11,long)
+# get_bandp(res11) 
+# 
+# #freezing degree days 1 year lag
+# fdd2<-cleandat(winterlist$fdd2,clev=5,times=keep_years)
+# plotmag(wt(fdd2$cdat[1,],times = keep_years))
+# 
+# res12<-coh(dat1=fdd2$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res12<-bandtest(res12,short) 
+# res12<-bandtest(res12,long)
+# get_bandp(res12) 
+# 
+# #mean winter temp 2 year lag
+# tmean_djf2<-cleandat(winterlist$tmean2,clev=5,times=keep_years)
+# plotmag(wt(tmean_djf2$cdat[1,],times = keep_years))
+# 
+# res13<-coh(dat1=tmean_djf2$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res13<-bandtest(res13,short) 
+# res13<-bandtest(res13,long)
+# get_bandp(res13) 
 
 #coherence with drought and ENSO
 winclim<-readRDS('data/winclim.rds')
@@ -366,44 +377,42 @@ plotmag(wt(ensowin$cdat[1,],times = keep_years))
 
 res14<-coh(dat1=ensowin$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
-         sigmethod="fast",
-         nrand=10000,
+         sigmethod=sigmeth,
+         nrand=nsurr,
          f0=1)
-res14<-bandtest(res14,c(2,4)) 
-res14<-bandtest(res14,c(4,8)) #significant, phase = -2.55 
+res14<-bandtest(res14,short) 
+res14<-bandtest(res14,long)
 res14p<-get_bandp(res14) 
--2.55/(2*pi)*8
-plotphase(res14)
 
-ensowinlag1<-cleandat(climlist$winenso_lag1,clev=5,times=keep_years)
-plotmag(wt(ensowinlag1$cdat[1,],times = keep_years)) 
+# ensowinlag1<-cleandat(climlist$winenso_lag1,clev=5,times=keep_years)
+# plotmag(wt(ensowinlag1$cdat[1,],times = keep_years)) 
+# 
+# res15<-coh(dat1=ensowinlag1$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
 
-res15<-coh(dat1=ensowinlag1$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
+# res15<-bandtest(res15,short) 
+# res15<-bandtest(res15,long) #significant, phase = 2.22; delay = 1.4-2.1 yrs but already a lag so 3.4-4.1
+# get_bandp(res15)
+# plotphase(res15)
+# #phasemean(res = res15,tsrange=long)
+# 
+# ensowinlag2<-cleandat(climlist$winenso_lag2,clev=5,times=keep_years)
+# plotmag(wt(ensowinlag2$cdat[1,],times = keep_years)) 
+# 
+# res16<-coh(dat1=ensowinlag2$cdat,dat2=ts_dat,times=keep_years,
+#          norm="powall",
+#          sigmethod=sigmeth,
+#          nrand=nsurr,
+#          f0=1)
+# 
+# res16<-bandtest(res16,short) 
+# res16<-bandtest(res16,long)
+# get_bandp(res16)
 
-res15<-bandtest(res15,c(2,4)) 
-res15<-bandtest(res15,c(4,8)) #significant, phase = 2.22; delay = 1.4-2.1 yrs but already a lag so 3.4-4.1
-get_bandp(res15)
-plotphase(res15)
-#phasemean(res = res15,tsrange=c(4,8))
-
-ensowinlag2<-cleandat(climlist$winenso_lag2,clev=5,times=keep_years)
-plotmag(wt(ensowinlag2$cdat[1,],times = keep_years)) 
-
-res16<-coh(dat1=ensowinlag2$cdat,dat2=ts_dat,times=keep_years,
-         norm="powall",
-         sigmethod="fast",
-         nrand=10000,
-         f0=1)
-
-res16<-bandtest(res16,c(2,4)) 
-res16<-bandtest(res16,c(4,8))
-get_bandp(res16)
-
-#phasemean(res = res16,tsrange=c(4,8))
+#phasemean(res = res16,tsrange=long)
 
 pdsi_avg<-readRDS('data/pdsi_avg.rds')
 mopdsi<-pdsi_avg%>%
@@ -417,34 +426,37 @@ plotmag(wt(mopdsi_lag2$cdat[1,],times = keep_years))
 
 res17<-coh(dat1=mopdsi_lag2$cdat,dat2=ts_dat,times=keep_years,
          norm="powall",
-         sigmethod="fast",
-         nrand=10000,
+         sigmethod=sigmeth,
+         nrand=nsurr,
          f0=1)
 
-res17<-bandtest(res17,c(2,4)) #significant for 2-3,in phase
-res17<-bandtest(res17,c(4,8))
-res17p<-get_bandp(res17)
+res17<-bandtest(res17,short)
+res17<-bandtest(res17,long)
+res17p<-get_bandp(res17);res17p
 
 #test whether drought predicted counts for hydroperiod categegories
 res17a<-coh(dat1=mopdsi_lag2$cdat[1:nrow(rasy_ephdt$cdat),],dat2=rasy_ephdt$cdat,times=keep_years,
            norm="powall",
-           sigmethod="fast",
-           nrand=10000,
+           sigmethod=sigmeth,
+           nrand=nsurr,
            f0=1)
 
-res17a<-bandtest(res17a,c(2,4)) #significant for 2-3,in phase
-res17a<-bandtest(res17a,c(4,8))
+res17a<-bandtest(res17a,short) #significant for 2-3,in phase
+res17a<-bandtest(res17a,long)
 get_bandp(res17a)
 
 res17b<-coh(dat1=mopdsi_lag2$cdat[1:nrow(rasy_permdt$cdat),],dat2=rasy_permdt$cdat,times=keep_years,
             norm="powall",
-            sigmethod="fast",
-            nrand=10000,
+            sigmethod=sigmeth,
+            nrand=nsurr,
             f0=1)
 
-res17b<-bandtest(res17b,c(2,4)) #significant for 2-3,in phase
-res17b<-bandtest(res17b,c(4,8))
+res17b<-bandtest(res17b,short) #significant for 2-3,in phase
+res17b<-bandtest(res17b,long)
 get_bandp(res17b)
+
+comptime<-Sys.time()-t0
+print(comptime)
 
 #combine results into table
 tab2<-bind_rows(res1p,res2p,res5p,res6p,res7p,res14p,res17p)
@@ -457,7 +469,7 @@ tab2<-tab2%>%
   mutate(round(across(p_val:pi_rad),digits=3))
          
 tab2
-write.csv(tab2,'results/tab2.csv',row.names=F)
+write.csv(tab2,'results/tab2_fft.csv',row.names=F)
 
 #plot coherences- should look at dashed line in comparison to black lines
 source('code/coherence_plot.R')
@@ -470,7 +482,7 @@ enso.coh<-plotmag_gg(res14)+labs(y="") #enso
 pdsi.coh<-plotmag_gg(res17) #drought
 
 library(cowplot)
-png('results/figs2.png',res=600,height=9,width=7,units="in")
+png('results/figs2_fft.png',res=600,height=9,width=7,units="in")
 plot_grid(tmean.coh,pcp.coh,ftcycle.coh,
           fdd.coh,tmeanwin.coh,enso.coh,pdsi.coh,
           ncol=2,labels=LETTERS[1:7])
