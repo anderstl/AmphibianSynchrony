@@ -30,9 +30,9 @@ rasy_comp <- sel %>%
 stopifnot(nrow(rasy_comp) == nrow(sel), !anyNA(rasy_comp$Latitude))       # no duplicates, all matched
 
 rasy_mat <- rasy_comp %>% select(`2006`:`2026`) %>% as.matrix()
-rasy_dt  <- cleandat(rasy_mat, clev = 5, times = keep_years)  # wavelets: complete series
+#rasy_dt  <- cleandat(rasy_mat, clev = 5, times = keep_years)  # wavelets: complete series
 
-tail_dat <- rasy_dt$cdat
+tail_dat <- rasy_mat
 tail_dat[!obs_mask] <- NA                                     # tail tests: real counts only
 rownames(tail_dat) <- rasy_comp$pondname
 ## -----------------------------------------------------------------------
@@ -48,7 +48,7 @@ pond_ids <- rasy_comp$pondname
 n        <- nrow(tail_dat)
 n_years  <- ncol(tail_dat)
 
-obs      <- tail_matrices(tail_dat, tail_dependence)
+obs      <- tail_matrices(tail_dat, td)
 M_upper  <- obs$upper
 M_lower  <- obs$lower
 M_taildep <- obs$taildep
@@ -85,7 +85,7 @@ surr      <- matrix(NA_real_, n_surr, 2, dimnames = list(NULL, c("sum_taildep", 
 surr_mats <- vector("list", n_surr)             # kept for making histogram
 for (b_i in seq_len(n_surr)) {
   S <- t(sa[, , b_i]); rownames(S) <- rownames(dat)
-  sm <- tail_matrices(S, tail_dependence)
+  sm <- tail_matrices(S, td)
   surr[b_i, ]      <- tail_stats(sm$upper, sm$lower)
   surr_mats[[b_i]] <- sm$taildep
 }
@@ -169,53 +169,48 @@ ggsave("results/fig5_taildep.png", fig5, width = 5, height = 9, dpi = 600, bg = 
 #examine bounds thresholds
 sens_res <- tail_bounds_sensitivity(dat, n_surr = 999, null = "ncsurrog", seed = 1)
 #sens_res_g <- tail_bounds_sensitivity(dat, n_surr = 999, null = "gaussian", seed = 1)
-print(sens_res, digits = 3); print(res_g, digits = 3)
+print(sens_res, digits = 3); print(sens_res, digits = 3)
 
 # Own-Quintile Test -------------------------------------------------------
 source('code/tail_quintile_test.R')
 #columns named "2006".."2026".
 
-lo <- quintile_sync_test(dat, exclude = "2014", tail = "lower", seed = 20261214)
-hi <- quintile_sync_test(dat, exclude = "2014", tail = "upper", seed = 20261214)
+lo <- quintile_sync_test(dat, exclude = "2014",tail = "lower", seed = 20261214,ties = "random")
+hi <- quintile_sync_test(dat, exclude = "2014", tail = "upper", seed = 20261214,ties = "random")
 lo; hi
 lo$per_year                       # per-year shares and familywise p-values
 fig6<-plot_quintile_sync(lo, hi, show_years = 2006:2026)
 ggsave("results/fig6_quint.png",fig6,dpi=600,height=3.5,width=5,units="in")
 
 quintile_sync_grid(dat, exclude = "2014")  # cutoffs x tie rules, both tails
-quintile_asym_test(dat, exclude = "2014", seed = 20261214,alternative = "two.sided")   # crashes vs booms
-quintile_asym_test(dat, exclude = "2014", ties = "inclusive", seed = 20261214)
+quintile_asym_test(dat, exclude = "2014", seed = 20261214,ties="random",alternative = "two.sided")   # crashes vs booms
+quintile_asym_test(dat, exclude = "2014", ties = "random", seed = 20261214)
 
-#other tests, not shown since significance was not apparent
-# library(ncf)
-# test1<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),M_upper)
-# test2<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),M_lower)
-# test3<-spline.correlog.simmat(coords=cbind(rasy_comp$Longitude,rasy_comp$Latitude),emp_spearman)
-# par(mfrow=c(1,3))
-# plot(test1)
-# plot(test2)
-# plot(test3)
-# #no patterns present
-# 
-# #png('tail_assoc_distance_with diag.png',res=500,width=5,height=5,units="in")
-# diag(M_lower)<-0.5;diag(M_upper)<-0.5 #diag was skewing the tail up
-# 
-# ggplot()+
-#   geom_point(aes(x=distmat17yr,y=rasy.spear$adj,color="Spearman"))+
-#   geom_point(aes(x=distmat17yr,y=M_lower,color="Lower",))+
-#   geom_point(aes(x=distmat17yr,y=M_upper,color="Upper"))+
-#   geom_smooth(aes(x=distmat17yr,y=rasy.spear$adj,color="Spearman"),se=F)+
-#   geom_smooth(aes(x=distmat17yr,y=M_lower,color="Lower",),se=F)+
-#   geom_smooth(aes(x=distmat17yr,y=M_upper,color="Upper"),se=F)+
-#   labs(x="Distance (km)",y="Partial Spearman Correlation")+
-#   theme_classic()+
-#   scale_x_continuous(breaks=seq(0,3.5,0.5))+
-#   scale_color_manual(name="Tail",values=c("Upper"="red","Lower"="blue","Spearman"="green"))+
-#   theme(axis.text=element_text(size=14),axis.title=element_text(size=17),legend.position = c(0.8,0.9))
-# dev.off()
+stat_fun <- function(M, seed) {
+  lo <- quintile_sync_test(M, exclude = "2014", tail = "lower", ties = "random",
+                           nsim = 1, n_tiebreak = 50, seed = seed)
+  hi <- quintile_sync_test(M, exclude = "2014", tail = "upper", ties = "random",
+                           nsim = 1, n_tiebreak = 50, seed = seed)
+  as <- quintile_asym_test(M, exclude = "2014", nsim = 1, n_tiebreak = 50, seed = seed)
+  c(max_lower = lo$obs_max, max_upper = hi$obs_max,
+    asym_max = unname(as$observed["max"]), asym_var = unname(as$observed["disp"]))
+}
 
+obs_q  <- stat_fun(dat, seed = 1)                       # dat = raw counts
+n_surr <- 999
+sa_q   <- ncsurrog_r(t(dat), n_surr, seed = 123)
+surr_q <- t(sapply(seq_len(n_surr), function(b) {
+  S <- t(sa_q[, , b]); dimnames(S) <- dimnames(dat)
+  stat_fun(S, seed = b)
+}))
 
-## =============================================================================
+## one-sided: is the observed value larger than the surrogates (lower tail, asymmetry)?
+p_q <- sapply(names(obs_q), function(k) (1 + sum(surr_q[, k] >= obs_q[k])) / (1 + n_surr))
+## for the upper tail, the interesting direction is SMALLER than expected:
+p_upper_low <- (1 + sum(surr_q[, "max_upper"] <= obs_q["max_upper"])) / (1 + n_surr)
+obs_q; p_q; p_upper_low
+
+##=======================================================================
 ## Driver-response tail dependence for several drivers at once.
 ## =============================================================================
 library(dplyr); library(purrr); library(tibble); library(nlme)
@@ -283,7 +278,7 @@ for (nm in names(drivers)) {
 test_driver <- function(drv_name, drv) {
   # pond-by-pond tail dependence between abundance and the driver
   pond_td <- map_dfr(pond_ids, function(p) {
-    td <- tail_dependence(tail_dat[p, ], drv[p, ])
+    td <- td(tail_dat[p, ], drv[p, ])
     tibble(pond = p, driver_tail_dep = unname(td["tail_dep"]))
   })
   d <- sync_df %>% left_join(pond_td, by = "pond") %>%
@@ -310,8 +305,7 @@ gls_results <- imap_dfr(drivers, ~ test_driver(.y, .x)) %>%
   arrange(p)%>%
   mutate(round(across(mean_driver_td:p_fdr),digits=3))
 print(as.data.frame(gls_results))
-write.csv(gls_results, "results/tabs3_gls.csv", row.names = FALSE)
-
+write.csv(gls_results, "results/tabs4_gls.csv", row.names = FALSE)
 
 taildriver_pl<-ggplot(as.data.frame(gls_results),aes(estimate,driver))+
   geom_point()+
@@ -327,7 +321,7 @@ plot_driver <- function(drv_name) {
   drv <- drivers[[drv_name]]
   d <- sync_df %>%
     left_join(map_dfr(pond_ids, function(p) {
-      td <- tail_dependence(tail_dat[p, ], drv[p, ])
+      td <- td(tail_dat[p, ], drv[p, ])
       tibble(pond = p, driver_tail_dep = unname(td["tail_dep"]))
     }), by = "pond") %>%
     filter(is.finite(sync_tail_dep), is.finite(driver_tail_dep))
@@ -342,7 +336,7 @@ plot_driver <- function(drv_name) {
     theme_minimal()
 }
 png('results/taildep_driver.png',res=600,height=5,width=5,units="in")
-plot_driver("breed_pcp")+theme_classic()
+plot_driver("breed_tmean")+theme_classic()
 dev.off()
 
 #Test tail dependence in a SINGLE pond-driver relationship, and its spatial
