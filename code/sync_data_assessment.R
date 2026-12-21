@@ -359,11 +359,14 @@ plot_zeros <- function(m, cutoffs = c(0.25, 0.5), main = "Zero inflation by site
 
 
 ## =============================================================================
-## Example workflow
+## Example workflow to make figure S2
 ## =============================================================================
 
-# dat  <- read.csv("egg_masses_wide.csv")
-# m    <- prep_wide(dat, site_col = "Location")
+# dat <- read.csv("data/rasy.csv",fileEncoding="latin1")
+# datw<-dat%>%
+#   select(pondname,`X2006`:`X2026`)
+# datw$X2014<-NA
+# m    <- prep_wide(datw, site_col = "pondname")
 # 
 # site_summary(m)            # per-site years, gaps, completeness, zeros
 # year_summary(m)            # per-year sites surveyed, zeros
@@ -384,7 +387,10 @@ plot_zeros <- function(m, cutoffs = c(0.25, 0.5), main = "Zero inflation by site
 # 
 # # chosen option, e.g. 17 years (use the SAME rules throughout):
 # best <- tr[tr$n_years == 21, ]
-# plot_coverage(m, best$start, best$end, min_complete = 0.9, max_zero_prop = 0.5)
+# png('results/surveycoverage.png',res=600,height=5,width=5,units="in")
+# plot_coverage(m, best$start, best$end, min_complete = 0.9, max_zero_prop = 0.5,
+#               label_cex = 0.4,main="")
+# dev.off()
 # dat_use <- window_sites(m, best$start, best$end, min_complete = 0.9,
 #                         max_zero_prop = 0.5)
 # attr(dat_use, "site_stats")       # NAs and zeros per site in the window

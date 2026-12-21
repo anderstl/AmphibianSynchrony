@@ -178,19 +178,17 @@ source('code/tail_quintile_test.R')
 lo <- quintile_sync_test(dat, exclude = "2014",tail = "lower", seed = 20261214,ties = "random")
 hi <- quintile_sync_test(dat, exclude = "2014", tail = "upper", seed = 20261214,ties = "random")
 lo; hi
-lo$per_year                       # per-year shares and familywise p-values
-fig6<-plot_quintile_sync(lo, hi, show_years = 2006:2026)
-ggsave("results/fig6_quint.png",fig6,dpi=600,height=3.5,width=5,units="in")
+lo$per_year                       # per-year shares and familywise p-value
 
 quintile_sync_grid(dat, exclude = "2014")  # cutoffs x tie rules, both tails
-quintile_asym_test(dat, exclude = "2014", seed = 20261214,ties="random",alternative = "two.sided")   # crashes vs booms
+#quintile_asym_test(dat, exclude = "2014", seed = 20261214,ties="random",alternative = "two.sided")   # crashes vs booms
 quintile_asym_test(dat, exclude = "2014", ties = "random", seed = 20261214)
 
 stat_fun <- function(M, seed) {
   lo <- quintile_sync_test(M, exclude = "2014", tail = "lower", ties = "random",
-                           nsim = 1, n_tiebreak = 50, seed = seed)
+                           nsim = 1, n_tiebreak = 200, seed = seed)
   hi <- quintile_sync_test(M, exclude = "2014", tail = "upper", ties = "random",
-                           nsim = 1, n_tiebreak = 50, seed = seed)
+                           nsim = 1, n_tiebreak = 200, seed = seed)
   as <- quintile_asym_test(M, exclude = "2014", nsim = 1, n_tiebreak = 50, seed = seed)
   c(max_lower = lo$obs_max, max_upper = hi$obs_max,
     asym_max = unname(as$observed["max"]), asym_var = unname(as$observed["disp"]))
@@ -199,16 +197,36 @@ stat_fun <- function(M, seed) {
 obs_q  <- stat_fun(dat, seed = 1)                       # dat = raw counts
 n_surr <- 999
 sa_q   <- ncsurrog_r(t(dat), n_surr, seed = 123)
+t0<-Sys.time()
 surr_q <- t(sapply(seq_len(n_surr), function(b) {
   S <- t(sa_q[, , b]); dimnames(S) <- dimnames(dat)
   stat_fun(S, seed = b)
 }))
+Sys.time()-t0
 
-## one-sided: is the observed value larger than the surrogates (lower tail, asymmetry)?
-p_q <- sapply(names(obs_q), function(k) (1 + sum(surr_q[, k] >= obs_q[k])) / (1 + n_surr))
-## for the upper tail, the interesting direction is SMALLER than expected:
-p_upper_low <- (1 + sum(surr_q[, "max_upper"] <= obs_q["max_upper"])) / (1 + n_surr)
-obs_q; p_q; p_upper_low
+p_surr <- function(shares, null_max) {
+  sapply(shares, function(s) {
+    if (is.na(s)) {
+      NA
+    } else {
+      (1 + sum(null_max >= s)) / (1 + length(null_max))
+    }
+  })
+}
+
+lo$per_year$p_surrogate <- p_surr(lo$per_year$share, surr_q[, "max_lower"])
+hi$per_year$p_surrogate <- p_surr(hi$per_year$share, surr_q[, "max_upper"])
+
+lo$per_year[, c("year", "share", "p_surrogate")]
+hi$per_year[, c("year", "share", "p_surrogate")]
+
+lo$null_q95 <- unname(quantile(surr_q[, "max_lower"], 0.95))
+hi$null_q95 <- unname(quantile(surr_q[, "max_upper"], 0.95))
+fig6 <- plot_quintile_sync(lo, hi, show_years = 2006:2026)
+fig6
+
+ggsave("results/fig6_quint.png",fig6,dpi=600,height=3.5,width=5,units="in")
+
 
 ##=======================================================================
 ## Driver-response tail dependence for several drivers at once.
